@@ -471,8 +471,9 @@ function help(){
  const sources='<h3>资料范围</h3><p>'+N+' 条知识点来自 '+Object.keys(docs).length+' 份课件。单文件保留课件名和页码。若要看课件预览，将仓库中的 <code>pages</code> 文件夹放在 <code>index.html</code> 同一目录。点图放大，左右键切换引用页。</p><p>'+questions.length+' 道试题来自《生物信息学考场资料.html》。题目、答案、出处和提示按原文保存，关联条目依据共同术语匹配。左下角可打开原版题库。单文件模式下原版窗口的收藏和阅读设置可能只保留到关闭该窗口。</p><p class="flag">'+esc(meta.exam_notes)+'</p>';
  const launch='<h3>连接桌面端 Codex</h3><p>知识库会自动检测本机 Codex 和 ChatGPT 登录状态。macOS 首次可双击 <code>install-mac.command</code> 创建桌面入口，也可以直接运行 <code>start.command</code>。Windows 双击 <code>start.cmd</code>，Linux 运行 <code>python3 serve.py --quick</code>。启动器需要 Python 3.9+。直接打开 HTML 时，浏览器只能查本地资料。</p>';
  const modes='<p>连接后点击「问 Codex」或按 '+modKey+' + 回车提问。查看知识点和考题时，可点「让 Codex 讲解」。已登录但按钮尚未出现时，点「重新检测」。</p>';
+ const models='<h3>自动选择模型</h3><p>提问时，知识库会在本机判断问题类型。短词和概念题优先使用快速模型，计算、比较和长题优先使用推理模型。没有可用的模型列表时，自动使用桌面客户端的默认模型。</p>';
  const privacy='<p>综合检索需要联网，使用当前账号的 Codex 额度。综合检索优先考虑当前列表中的匹配项。会向 Codex 提交问题、最多 3 条课程知识点及 2 道考题的相关文字，包括题干、采分点、答案和提示节选。不发送图片、原文件或整库。点击回答中的编号可核对原文。</p>';
- modal('使用说明',local+search+sources+launch+modes+privacy)
+ modal('使用说明',local+search+sources+launch+modes+models+privacy)
 }
 bind('appearance',appearance);
 bind('theme',()=>{prefs.theme=prefs.theme==='dark'?'light':'dark';applyPrefs()});

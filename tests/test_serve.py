@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,6 +24,35 @@ QUESTIONS = [
 ]
 LIBRARY = b"preview", CARDS, {"questions": QUESTIONS, "meta": {"type_labels": {"term": "名词解释"}}}
 QUERY = {"q": "术语", "ids": [0, 4], "keys": ["0", "exam:0"]}
+
+MODELS = [
+    {"id": "example-1", "description": "General use."},
+    {"id": "example-2", "description": "Fast and efficient for everyday tasks."},
+    {"id": "example-3", "description": "Most capable model for complex reasoning."},
+]
+LOGIN = (0, "", "Logged in using ChatGPT")
+SUCCESS = (0, '{"type":"item.completed","item":{"type":"agent_message","text":"[1] [2]"}}\n'
+              '{"type":"turn.completed"}', "")
+
+
+@contextmanager
+def simulated_client(replies, models=MODELS, login=LOGIN):
+    responses = iter(replies)
+
+    def run_cli(argv, *args, **kwargs):
+        if argv == ["fake-cli", "login", "status"]:
+            return login
+        result = next(responses)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    with patch.object(serve, "cli_environment", return_value={}), \
+            patch.object(serve, "available_models", return_value=models), \
+            patch.object(serve.tempfile, "TemporaryDirectory") as tmp, \
+            patch.object(serve, "run_cli", side_effect=run_cli) as run:
+        tmp.return_value.__enter__.return_value = "中文 空格"
+        yield run
 
 
 class PortableTests(unittest.TestCase):
@@ -45,33 +75,121 @@ class PortableTests(unittest.TestCase):
     def test_no_client(self):
         with patch.dict(os.environ, {"CODEX_BIN": "untrusted-relative-path"}):
             self.assertIsNone(serve.find_cli())
-        with self.assertRaisesRegex(serve.Problem, "CODEX_BIN"):
+        with simulated_client([]) as run, self.assertRaisesRegex(serve.Problem, "CODEX_BIN"):
             serve.answer(QUERY, LIBRARY, None)
+        run.assert_not_called()
 
-    def test_fake_cli(self):
-        response = '{"type":"item.completed","item":{"type":"agent_message","text":"[1] [2]"}}\n{"type":"turn.completed"}'
-        results = [(0, "", "Logged in using ChatGPT"), (0, response, "")]
-        with patch.object(serve, "cli_environment", return_value={}), \
-                patch.object(serve.tempfile, "TemporaryDirectory") as tmp, \
-                patch.object(serve, "run_cli", side_effect=results) as run:
-            tmp.return_value.__enter__.return_value = "中文 空格"
-            self.assertEqual(serve.answer(QUERY, LIBRARY, "fake-cli"), "[1] [2]")
-            argv, directory, env, payload = run.call_args.args
-            self.assertIn("--ephemeral", argv)
-            self.assertEqual(directory, "中文 空格")
-            self.assertIn("参考答案", payload)
+    def test_default_without_catalog_ignores_manual_model(self):
+        with simulated_client([SUCCESS, SUCCESS], models=[]) as run:
+            for data in (QUERY, dict(QUERY, model="external-choice")):
+                self.assertEqual(serve.answer(data, LIBRARY, "fake-cli"), "[1] [2]")
+                self.assertEqual(run.call_args_list[-2].args[0], ["fake-cli", "login", "status"])
+                argv, directory, env, payload = run.call_args.args
+                self.assertIn("--ephemeral", argv)
+                self.assertEqual(directory, "中文 空格")
+                self.assertEqual(payload, serve.build_prompt(QUERY, LIBRARY))
+                self.assertNotIn("--model", argv)
+                self.assertEqual(argv[argv.index("--effort") + 1], "low")
+                self.assertEqual(argv[-1], "-")
+
+    def test_select_by_question_and_model_description(self):
+        for question, expected in (("测序是什么", "example-2"), ("N50 怎么计算", "example-3"),
+                                   ("比较 A 与 B", "example-3"), ("基因组测序。" * 60, "example-3")):
+            with self.subTest(question=question):
+                self.assertEqual(serve.pick_model(question, MODELS), expected)
+        unknown = [{"id": "first", "description": ""}, {"id": "second", "description": ""}]
+        self.assertEqual(serve.pick_model("测序是什么", unknown), "first")
+        self.assertEqual(serve.pick_model("N50 怎么计算", []), "")
+
+    def test_server_selects_model_without_exposing_it_in_prompt(self):
+        with simulated_client([SUCCESS, SUCCESS]) as run:
+            for question, expected in (("测序是什么", "example-2"), ("N50 怎么计算", "example-3")):
+                data = dict(QUERY, q=question, model="external-choice")
+                self.assertEqual(serve.answer(data, LIBRARY, "fake-cli"), "[1] [2]")
+                self.assertEqual(run.call_args_list[-2].args[0], ["fake-cli", "login", "status"])
+                argv, directory, env, payload = run.call_args.args
+                self.assertEqual(argv.count("--model"), 1)
+                self.assertEqual(argv[argv.index("--model") + 1], expected)
+                self.assertEqual(argv[-1], "-")
+                self.assertNotIn("external-choice", argv)
+                self.assertEqual(payload, serve.build_prompt(dict(QUERY, q=question), LIBRARY))
+
+    def test_unavailable_model_retries_default_only_once(self):
+        for failure in ((1, "", "model_not_found"),
+                        (1, "", "The model 'example-2' is not supported with this account"),
+                        (1, "", "The 'example-2' model is not supported when using Codex with a ChatGPT account."),
+                        (1, '{"type":"turn.failed","error":{"code":"model_not_found"}}', "")):
+            with self.subTest(failure=failure), simulated_client([failure, SUCCESS]) as run:
+                self.assertEqual(serve.answer(dict(QUERY, q="测序是什么"), LIBRARY, "fake-cli"), "[1] [2]")
+                first, second = [c.args for c in run.call_args_list if c.args[0][1] == "exec"]
+                self.assertIn("--model", first[0])
+                self.assertNotIn("--model", second[0])
+                self.assertEqual(first[3], second[3])
+        failure = (1, "", "model_not_found")
+        with simulated_client([failure, failure]) as run:
+            with self.assertRaises(serve.Problem):
+                serve.answer(QUERY, LIBRARY, "fake-cli")
+            self.assertEqual(sum(c.args[0][1] == "exec" for c in run.call_args_list), 2)
+        with simulated_client([failure], models=[]) as run:
+            with self.assertRaises(serve.Problem):
+                serve.answer(QUERY, LIBRARY, "fake-cli")
+            self.assertEqual(run.call_count, 2)
+
+    def test_no_model_retry_on_login_timeout_quota_or_generic_failures(self):
+        with simulated_client([], login=(1, "Not logged in", "")) as run:
+            with self.assertRaisesRegex(serve.Problem, "登录"):
+                serve.answer(QUERY, LIBRARY, "fake-cli")
+            run.assert_called_once()
+        for failure in (serve.Problem("timeout"), (1, "", "401 please login"),
+                        (1, "", "model quota exceeded 429"), (1, "", "unknown feature"),
+                        (1, "", "Model example-2: feature xyz is not supported"),
+                        (1, "", "model output parser not found"),
+                        (1, SUCCESS[1].splitlines()[0], "model_not_found"),
+                        (1, "", "network connection failed"), (1, "", "model response timeout")):
+            with self.subTest(failure=failure), simulated_client([failure]) as run:
+                with self.assertRaises(serve.Problem):
+                    serve.answer(QUERY, LIBRARY, "fake-cli")
+                self.assertEqual(run.call_count, 2)
+
+    def test_catalog_returns_only_visible_entries_in_stable_priority_order(self):
+        catalog = {"identity": "private", "models": [
+            {"slug": "test-1", "description": "General", "visibility": "list", "priority": 3},
+            {"slug": "test-3", "description": "Old", "visibility": "list", "priority": 5},
+            {"slug": "test-3", "description": "Fast", "visibility": "list", "priority": 1},
+            {"slug": "test-2", "visibility": "list", "priority": 1, "instructions": "private"},
+            {"slug": "hidden", "visibility": "hide"}, {"slug": "unknown"},
+            {"slug": "--bad", "visibility": "list"}, False, None,
+        ]}
+        with patch.object(Path, "is_file", return_value=True), \
+                patch.object(Path, "open", return_value=io.BytesIO(json.dumps(catalog).encode())):
+            self.assertEqual(serve.available_models(), [
+                {"id": "test-3", "description": "Fast"}, {"id": "test-2", "description": ""},
+                {"id": "test-1", "description": "General"},
+            ])
+
+    def test_missing_or_invalid_model_catalog_is_optional(self):
+        with patch.object(Path, "is_file", return_value=False), patch.object(Path, "open", side_effect=OSError()):
+            self.assertEqual(serve.available_models(), [])
+        with patch.object(Path, "is_file", return_value=True), patch.object(serve, "MODEL_CACHE_LIMIT", 36):
+            for raw in (b"{}", b"[]", b'{"models": null}', b"bad", b"x" * 37):
+                with patch.object(Path, "open", return_value=io.BytesIO(raw)):
+                    self.assertEqual(serve.available_models(), [])
+            with patch.object(Path, "open", side_effect=OSError("busy")):
+                self.assertEqual(serve.available_models(), [])
 
     def test_login_cache_refresh_and_sign_out(self):
         srv = SimpleNamespace(login_lock=threading.Lock(), login_expiry=0.0)
         success = (0, "", "Logged in using ChatGPT\n")
         signed_out = (1, "Not logged in", "")
         with patch.object(serve, "cli_environment", return_value={}), \
+                patch.object(serve, "available_models", return_value=MODELS) as catalog, \
                 patch.object(serve, "find_cli", side_effect=["old", "new", None]) as find, \
                 patch.object(serve.tempfile, "TemporaryDirectory") as tmp, \
                 patch.object(serve.time, "monotonic", return_value=10.0) as now, \
                 patch.object(serve, "run_cli", side_effect=[success, signed_out, signed_out]) as run:
             tmp.return_value.__enter__.return_value = "session"
-            self.assertEqual(serve.codex_status(srv), {"codexAvailable": True, "codexConnected": True})
+            self.assertEqual(serve.codex_status(srv),
+                             {"codexAvailable": True, "codexConnected": True})
             run.assert_called_once_with(["old", "login", "status"], "session", {}, timeout=4)
             now.return_value = 70.0
             self.assertTrue(serve.codex_status(srv)["codexConnected"])
@@ -82,7 +200,9 @@ class PortableTests(unittest.TestCase):
                              {"codexAvailable": True, "codexConnected": False})
             run.assert_called_with(["new", "login", "status"], "session", {}, timeout=4)
             now.return_value += serve.LOGIN_TTL
-            self.assertEqual(serve.codex_status(srv), {"codexAvailable": False, "codexConnected": False})
+            self.assertEqual(serve.codex_status(srv),
+                             {"codexAvailable": False, "codexConnected": False})
+            catalog.assert_not_called()
             self.assertEqual(run.call_count, 3)
             self.assertTrue(all(c.args[0][1:] == ["login", "status"] for c in run.call_args_list))
 
@@ -198,11 +318,21 @@ class PortableTests(unittest.TestCase):
                 self.assertTrue(status["quick"])
                 self.assertFalse(status["codexAvailable"])
                 self.assertFalse(status["codexConnected"])
+                self.assertNotIn("models", status)
                 srv.quick = False
                 self.assertFalse(json.loads(get("/random/status"))["quick"])
                 self.assertEqual(find.call_count, 1)
                 self.assertFalse(json.loads(get("/random/status?refresh=1"))["codexConnected"])
                 self.assertEqual(find.call_count, 2)
+            with patch.object(serve, "find_cli", return_value="mock"), \
+                    patch.object(serve, "cli_environment", return_value={}), \
+                    patch.object(serve.tempfile, "TemporaryDirectory"), \
+                    patch.object(serve, "logged_in", return_value=True), \
+                    patch.object(serve, "available_models", return_value=MODELS) as catalog:
+                status = json.loads(get("/random/status?refresh=1"))
+                self.assertTrue(status["codexConnected"])
+                self.assertNotIn("models", status)
+                catalog.assert_not_called()
 
 
 if __name__ == "__main__":

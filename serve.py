@@ -27,6 +27,8 @@ DEFAULT_PORT = 54871
 QUICK_IDLE = 30 * 60
 LOGIN_TTL = 75
 LOGIN_TIMEOUT = 4
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+MODEL_CACHE_LIMIT = 8 * 1024 * 1024
 MAC_CLI = Path("Contents/Resources/codex-cli/bin/codex")
 MAC_ALT = Path("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
 NO_CLI = (
@@ -37,13 +39,13 @@ NO_CLI = (
 FLAGS = (
     "exec --ephemeral --ignore-user-config --no-subagents --no-read-memories "
     "--skip-git-repo-check --web-search disabled --sandbox read-only --color never "
-    "--effort low --disable apps --disable plugins --disable computer_use "
+    "--disable apps --disable plugins --disable computer_use "
     "--disable shell_tool --disable unified_exec --disable hooks "
     "--disable shell_snapshot --disable in_app_browser --disable host_skills_read "
     "--enable skip_host_skill_discovery --disable multi_agent_v2"
 ).split() + [
     "-c", 'forced_login_method="chatgpt"', "-c", 'approval_policy="never"',
-    "-c", "project_doc_max_bytes=0", "--json", "-"
+    "-c", "project_doc_max_bytes=0", "--json"
 ]
 
 
@@ -220,6 +222,67 @@ def logged_in(cli, session, env, timeout=12):
     )
 
 
+def available_models():
+    """Read only the desktop client's local catalog. Do not refresh over the network."""
+    try:
+        path = Path.home() / ".codex" / "models_cache.json"
+        if not path.is_file():
+            return []
+        with path.open("rb") as stream:
+            raw = stream.read(MODEL_CACHE_LIMIT + 1)
+        if len(raw) > MODEL_CACHE_LIMIT:
+            return []
+        catalog = json.loads(raw)
+    except (OSError, RuntimeError, ValueError):
+        return []
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list):
+        return []
+
+    # These are routing hints only. Never send the catalog to the browser,
+    # include it in the question, or pass user-supplied model IDs to the CLI.
+    candidates = []
+    for entry in catalog["models"]:
+        if not isinstance(entry, dict) or entry.get("visibility") != "list":
+            continue
+        slug = entry.get("slug")
+        if not isinstance(slug, str) or not MODEL_ID.fullmatch(slug):
+            continue
+        priority = entry.get("priority")
+        description = entry.get("description")
+        candidates.append((priority if type(priority) is int else float("inf"), {
+            "id": slug, "description": description[:512] if isinstance(description, str) else ""
+        }))
+    choices = {}
+    for _, model in sorted(candidates, key=lambda item: item[0]):
+        choices.setdefault(model["id"], model)
+        if len(choices) >= 128:
+            break
+    return list(choices.values())
+
+
+ANALYSIS_QUESTION = re.compile(
+    r"计算|求解|推导|比较|对比|区别|异同|差异|优缺点|优劣|分析|论述|举例说明|"
+    r"解释原因|为什么|为何|如何判断|详细|分步|证明|推断|预测结果|作图|根据下|"
+    r"\b(?:compare|contrast|calculate|compute|derive|why|differences?|analy[sz]e)\b",
+    re.IGNORECASE,
+)
+QUICK_HINT = re.compile(r"\b(?:fast|faster|fastest|quick|everyday|efficient|lightweight)\b|快速|轻量|日常", re.I)
+REASONING_HINT = re.compile(r"\b(?:most capable|complex|reasoning|advanced|flagship)\b|推理|复杂|旗舰", re.I)
+
+
+def pick_model(question, models):
+    """Prefer a suitable model in client priority order, without a classification call."""
+    if not models:
+        return ""
+    text = question.strip()
+    analysis = len(text) >= 80 or ANALYSIS_QUESTION.search(text) or text.count("？") + text.count("?") > 1
+    hint = REASONING_HINT if analysis else QUICK_HINT
+    for model in models:
+        if hint.search(model["description"]):
+            return model["id"]
+    return models[0]["id"]
+
+
 def codex_status(srv, refresh=False):
     """Local probe only. Never submit questions, return login output or expose paths."""
     with srv.login_lock:
@@ -237,6 +300,23 @@ def codex_status(srv, refresh=False):
         return {"codexAvailable": bool(srv.cli), "codexConnected": srv.connected}
 
 
+def rejected_model(reason, model):
+    # Scope text matches to the model itself, not an unsupported feature,
+    # response format or tool. Machine-readable codes take precedence.
+    if re.search(r"\b(?:model_not_(?:found|supported|available)|unsupported_model|unknown_model)\b", reason):
+        return True
+    name = rf"['\"\x60]?{re.escape(model.lower())}['\"\x60]?"
+    return bool(re.search(
+        rf"\b(?:unknown|unsupported) model[: ]+{name}(?![\w.-])|"
+        rf"\bmodel (?:{name} )?(?:is )?(?:not supported|not available|not found|does not exist|unavailable)\b",
+        reason,
+    ))
+
+
+class ModelUnavailable(Problem):
+    """The client explicitly rejected the chosen model before generating text."""
+
+
 def answer(data, library, cli):
     prompt = build_prompt(data, library)
     if not cli:
@@ -246,7 +326,18 @@ def answer(data, library, cli):
         # The UI's cached indication never authorizes a request.
         if not logged_in(cli, session, env):
             raise Problem("请在这台设备上用 ChatGPT 账号登录 Codex 后重试。")
-        code, out, err = run_cli([str(cli), *FLAGS], session, env, prompt, timeout=100)
+        model = pick_model(data["q"], available_models())
+        try:
+            return complete(cli, session, env, prompt, model)
+        except ModelUnavailable:
+            # A cached catalog can be stale after the account or plan changes.
+            # Retry exactly once with the client's default, never on an ambiguous error.
+            return complete(cli, session, env, prompt, "")
+
+
+def complete(cli, session, env, prompt, model):
+    selection = ["--model", model] if model else ["--effort", "low"]
+    code, out, err = run_cli([str(cli), *FLAGS, *selection, "-"], session, env, prompt, timeout=100)
 
     text, done, errors = "", False, []
     for line in out.splitlines():
@@ -270,6 +361,10 @@ def answer(data, library, cli):
             raise Problem("当前账号的 Codex 额度或请求频率已达上限，请稍后再试。")
         if any(s in reason for s in ("401", "sign in", "log in", "login", "refresh token")):
             raise Problem("请在当前设备上重新登录 Codex。")
+        if any(s in reason for s in ("timeout", "timed out", "connection error", "network error")):
+            raise Problem("综合检索未完成，请检查网络后重试。")
+        if model and not text and rejected_model(reason, model):
+            raise ModelUnavailable()
         if any(s in reason for s in ("unexpected argument", "unknown feature", "invalid value")):
             raise Problem("当前 Codex 版本不支持所需参数，请检查版本。本地检索仍可用。")
         raise Problem("综合结果暂时不可用。请检查 Codex 登录状态、版本、网络和可用额度。")
