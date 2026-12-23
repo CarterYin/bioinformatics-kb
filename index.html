@@ -168,7 +168,7 @@ body>header,.shell,#useBar{flex-shrink:0}
 #connection:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 #usage{margin-right:auto;text-align:left;justify-content:flex-start;color:inherit;font-weight:430}
 #retryConnection,#stopService{white-space:nowrap;color:inherit;font-weight:550;padding:0 3px}
-#useBar button:hover{text-decoration:underline;text-underline-offset:3px}
+#useBar button:not(#modelButton):hover{text-decoration:underline;text-underline-offset:3px}
 #explain{padding:6px 11px;margin-right:7px;white-space:nowrap;color:var(--forest);background:var(--soft);border:1px solid var(--line);font-size:13px;font-weight:550;border-radius:7px}
 #explain:hover{border-color:var(--accent)}
 @media(max-width:975px){#useBar{padding:5px 15px}}
@@ -178,6 +178,31 @@ body>header,.shell,#useBar{flex-shrink:0}
  .connected .meta{flex-wrap:wrap;gap:5px}.connected .meta .actions{margin-left:auto}
  #explain{font-size:12px;padding:6px 8px;margin-right:3px}
  .send{gap:3px}
+}
+#modelButton{flex:none;gap:7px;padding:3px 9px 3px 11px;white-space:nowrap;background:var(--paper);color:var(--forest);border:1px solid var(--line);border-radius:7px;line-height:1.5}
+#modelButton:hover{border-color:var(--accent)}
+#modelButton>span:first-child{color:var(--muted);font-size:12px}
+#modelName{font-weight:620;overflow:hidden;text-overflow:ellipsis;max-width:155px}
+#modelButton svg{width:15px;height:15px}
+dialog.modelDialog{width:min(390px,94vw)}
+.modelDialog #inside{padding:8px 10px 12px}
+#modelList{display:grid;gap:2px}
+.modelChoice{width:100%;justify-content:space-between;min-height:41px;line-height:1.4;padding:9px 14px;border-radius:8px;font-size:15px;font-weight:520;text-align:left;overflow-wrap:anywhere}
+.modelChoice svg{flex-shrink:0}
+.modelChoice small{display:block;color:var(--muted);font-weight:400;margin-top:3px}
+.modelChoice:hover{background:var(--hover)}
+.modelChoice[aria-pressed=true]{color:var(--forest);background:var(--soft);font-weight:620}
+.modelFoot{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-top:9px;border-top:1px solid var(--line);padding:10px 12px 1px;color:var(--muted);font-size:13px}
+#reloadModels{color:var(--accent);flex-shrink:0;font-weight:550}
+@media(max-width:930px){
+ .connected #useBar{flex-wrap:wrap;gap:4px 9px}
+ .connected #usage{order:1;flex-basis:100%}
+ #connection{margin-right:auto}
+}
+@media(max-width:460px){
+ #modelButton>span:first-child{display:none}
+ #modelName{max-width:31vw}
+ #modelButton{padding-inline:7px;gap:3px}
 }
 
 dialog.calc-dialog{width:min(725px,95vw);background:var(--paper);color:var(--ink)}
@@ -243,6 +268,7 @@ dialog.calc-dialog{width:min(725px,95vw);background:var(--paper);color:var(--ink
 <div id="useBar" aria-label="使用声明">
   <span id="connection" role="status">仅本地检索</span>
   <button id="usage" title="查看使用声明">考试仅在规则允许时使用离线检索。桌面端 Codex 仅供复习。</button>
+  <button id="modelButton" aria-haspopup="dialog" aria-controls="dialog" hidden><span>模型</span><strong id="modelName">自动选择</strong><span data-ico="down" aria-hidden="true"></span></button>
   <button id="retryConnection" hidden>重新检测</button>
   <button id="stopService" title="关闭本机服务，其他已打开的知识库页面也会断开" hidden>关闭服务</button>
 </div>
@@ -1281,20 +1307,20 @@ function sourceName(i){
  const x=questions[i-N];return x.source_label+'　'+x.source_ref
 }
 const answerCache=new Map();
-function summaryPanel(question,ids,temp){
+function summaryPanel(question,ids,temp,modelName){
  current=-2;highlight();detail.scrollTop=0;document.body.classList.add('reading');
  const matches=temp?'':ids.map((i,n)=>{
   const badge=i<N?'<span class="badge course">知识点</span>':tierBadge(questions[i-N]);
   return '<button data-jump="'+i+'" class="jump study refJump" title="'+esc(sourceName(i))+'"><b>['+(n+1)+']</b>'+badge+'<span>'+esc(titleOf(i))+'</span>'+icon('go',15)+'</button>'
  }).join('');
- const caption=sourceCount(ids)+(temp?'　正在生成回答…':ids.length?'　点击编号查看原文':'');
+ const caption=modelName+'　·　'+sourceCount(ids)+(temp?'　正在生成回答…':ids.length?'　点击编号查看原文':'');
  const title=question.length>160?'<details class="fullQuery"><summary>'+esc(question.slice(0,120))+'…</summary><p>'+esc(question)+'</p></details>':'<h1>'+esc(question)+'</h1>';
  detail.innerHTML='<article>'+back+'<div class="meta"><span class="tag">综合结果</span>'+(temp?'':'<button class="ico" id="copyreply" title="复制结果及出处" aria-label="复制结果及出处">'+icon('copy')+'</button>')+'</div>'+title+'<div class="terms">'+esc(caption)+'</div><div class="body" id="fulltext" aria-live="polite"></div>'+(matches?'<h3>本次参考资料</h3>'+matches:'')+'</article>';
  jumps()
 }
 function showReply(){
  const {ids,question,answer}=reply;
- summaryPanel(question,ids,false);
+ summaryPanel(question,ids,false,reply.modelName);
  $('fulltext').innerHTML=esc(answer).replace(/[\[【［](\d{1,2}(?:\s*[,，、]\s*\d{1,2})*)[\]】］]/g,(m,group)=>{
   const nums=group.split(/\s*[,，、]\s*/).map(Number);
   if(nums.some(n=>n<1||n>ids.length))return m;
@@ -1312,18 +1338,20 @@ async function ask(){
  if(composing)return;syncInput();
  const question=q.value.trim();
  if(!hasClient||!question)return localSearch();
+ if(busy){toast('正在处理上一条搜索，请稍候。');return}
+ if(selectedModel&&!modelOptions.has(selectedModel)){showModels();return}
+ const model=selectedModel,modelName=modelLabel(model);
  const ids=mixedSources(),keys=ids.map(i=>allKeys[i]);
- const state=()=>JSON.stringify([scope,filters,q.value.trim(),connectionId]);
- const stamp=state(),key=JSON.stringify([question,keys]);
+ const state=()=>JSON.stringify([scope,filters,q.value.trim(),connectionId,selectedModel]);
+ const stamp=state(),key=JSON.stringify([model,question,keys]);
  const same=()=>stamp===state();
  if(answerCache.has(key)){reply=answerCache.get(key);rows();list.scrollTop=0;showReply();return}
- if(busy){toast('正在处理上一条搜索，请稍候。');return}
- busy=true;q.blur();summaryPanel(question,ids,true);const panel=$('fulltext');$('ask').setAttribute('aria-busy','true');
+ busy=true;$('modelButton').disabled=true;q.blur();summaryPanel(question,ids,true,modelName);const panel=$('fulltext');$('ask').setAttribute('aria-busy','true');
  try{
-  const res=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json','X-Study':'1'},body:JSON.stringify({q:question,ids,keys})});
+  const res=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json','X-Study':'1'},body:JSON.stringify({q:question,ids,keys,model})});
   const r=await res.json();if(!res.ok||!r.answer)throw new Error(r.error||'暂未获得结果。请重新启动知识库。');
   if(!same())return;
-  const response={question,ids,answer:r.answer};answerCache.set(key,response);
+  const response={question,ids,modelName,answer:r.answer};answerCache.set(key,response);
   if(answerCache.size>30)answerCache.delete(answerCache.keys().next().value);
   const keepScroll=list.scrollTop;reply=response;rows();list.scrollTop=panel.isConnected?0:keepScroll;
   if(panel.isConnected)showReply();else{highlight();list.querySelector('.row.sel')?.scrollIntoView({block:'nearest'});toast('综合结果已在列表顶部显示')}
@@ -1335,7 +1363,7 @@ async function ask(){
    detail.querySelector('.terms').textContent='综合检索未完成';
    panel.innerHTML='<p class="hint">'+esc(message)+'</p><button class="btn" id="retry">重试</button>';bind('retry',ask);
   }else toast(message)
- }finally{busy=false;$('ask').removeAttribute('aria-busy')}
+ }finally{busy=false;$('modelButton').disabled=false;$('ask').removeAttribute('aria-busy')}
 }
 bind('ask',ask);bind('home',()=>switchTo('all',true));bind('clear',()=>{q.value='';refresh();q.focus()});
 bind('submit',localSearch);bind('localSearch',localSearch);
@@ -1380,6 +1408,68 @@ document.addEventListener('keydown',e=>{
 // launcher can confirm a ChatGPT login, without sending a model request.
 const useStatement='<p><strong>离线检索供考试使用。</strong>仅在考试规则允许查阅电子资料时使用，具体范围以考试要求为准。</p><p><strong>连接桌面端 Codex 仅供复习使用，考试期间请勿使用。</strong>输入文字、按回车和点击「搜索」始终只查本地资料。</p>';
 bind('usage',()=>modal('使用声明',useStatement));
+// The local service supplies the catalog. The browser only offers entries
+// in that list and the automatic option, never a free-form model name.
+const savedModel=getSetting('bioStudyModel','');
+let selectedModel=typeof savedModel==='string'?savedModel:'';
+let modelOptions=new Map();
+function modelLabel(id){
+ return id?(modelOptions.get(id)||'请重新选择'):'自动选择'
+}
+function updateModelButton(){
+ const name=modelLabel(selectedModel);
+ $('modelName').textContent=name;
+ $('modelButton').title='选择模型，当前为'+name
+}
+function showModels(){
+ if(!hasClient||busy)return;
+ modal('选择模型','<div id="modelList"></div><div class="modelFoot"><span id="modelInfo"></span><button id="reloadModels">刷新列表</button></div>','modelDialog');
+ bind('reloadModels',async()=>{
+  const button=$('reloadModels');button.disabled=true;button.textContent='正在刷新…';
+  await checkService(true,true);
+  button.disabled=false;button.textContent='刷新列表'
+ });
+ drawModelList()
+}
+function drawModelList(){
+ const list=$('modelList');
+ if(!list)return;
+ list.replaceChildren();
+ const add=(id,name)=>{
+  const button=document.createElement('button');
+  button.type='button';button.className='modelChoice';button.dataset.model=id;
+  button.setAttribute('aria-pressed',String(selectedModel===id));
+  const label=document.createElement('span');
+  label.textContent=name;
+  if(!id){
+   const hint=document.createElement('small');
+   hint.textContent='根据问题类型自动匹配';label.append(hint)
+  }
+  button.append(label);
+  if(selectedModel===id)button.insertAdjacentHTML('beforeend',icon('check',18));
+  button.onclick=()=>{
+   if(!hasClient||busy||(id&&!modelOptions.has(id)))return;
+   selectedModel=id;storeSetting('bioStudyModel',id);
+   updateModelButton();dlg.close();q.focus()
+  };
+  list.append(button)
+ };
+ add('','自动选择');
+ for(const [id,name] of modelOptions)add(id,name);
+ $('modelInfo').textContent=selectedModel&&!modelOptions.has(selectedModel)?'原模型不在当前列表，请重新选择。':
+  modelOptions.size?'选择后再提问，不会自动发送。':'暂无本机模型列表，可以使用自动选择。'
+}
+function syncModels(models){
+ const next=new Map();
+ if(Array.isArray(models))for(const row of models){
+  if(typeof row?.id==='string'&&row.id)next.set(row.id,typeof row.name==='string'&&row.name?row.name:row.id)
+ }
+ const changed=next.size!==modelOptions.size||[...next].some(([id,name])=>modelOptions.get(id)!==name);
+ modelOptions=next;
+ updateModelButton();
+ if(changed)drawModelList()
+}
+bind('modelButton',showModels);
 function renderExplain(){
  const tools=detail.querySelector('article .actions');
  const existing=$('explain');
@@ -1398,11 +1488,14 @@ function renderExplain(){
  tools.prepend(b)
 }
 let quick=false,stopped=false,heartbeat=0,statusPending=false,connectionId=0;
-function showConnection(connected,label){
+function showConnection(connected,label,models){
  if(hasClient!==connected)connectionId++;
  hasClient=connected;
  $('connection').textContent=label;
  $('ask').hidden=!connected;
+ $('modelButton').hidden=!connected;
+ if(connected)syncModels(models);
+ else if($('modelList'))dlg.close();
  $('retryConnection').hidden=!online||connected||stopped;
  $('stopService').hidden=!quick||stopped;
  document.body.classList.toggle('connected',connected);
@@ -1427,7 +1520,7 @@ async function checkService(force=false,manual=false){
   if(info.mode!=='desktop')throw Error('unavailable');
   quick=info.quick===true;
   if(navigator.onLine===false)showConnection(false,'离线 · 仅本地');
-  else if(info.codexConnected===true)showConnection(true,'Codex 已连接');
+  else if(info.codexConnected===true)showConnection(true,'Codex 已连接',info.models);
   else showConnection(false,info.codexAvailable?'Codex 未登录':'Codex 未连接');
   if(manual&&!hasClient)toast(navigator.onLine===false?'当前处于离线状态':info.codexAvailable?'请用 ChatGPT 账号登录 Codex 后重新检测':'未找到 Codex，仍可搜索本地资料')
  }catch{
@@ -1496,7 +1589,7 @@ function help(){
  const sources='<h3>资料范围</h3><p>'+N+' 条知识点来自 '+Object.keys(docs).length+' 份课件。单文件保留课件名和页码。若要看课件预览，将仓库中的 <code>pages</code> 文件夹放在 <code>index.html</code> 同一目录。点图放大，左右键切换引用页。</p><p>'+questions.length+' 道试题来自《生物信息学考场资料.html》。题目、答案、出处和提示按原文保存，关联条目依据共同术语匹配。左下角可打开原版题库。单文件模式下原版窗口的收藏和阅读设置可能只保留到关闭该窗口。</p><p class="flag">'+esc(meta.exam_notes)+'</p>';
  const launch='<h3>连接桌面端 Codex</h3><p>知识库会自动检测本机 Codex 和 ChatGPT 登录状态。macOS 首次可双击 <code>install-mac.command</code> 创建桌面入口，也可以直接运行 <code>start.command</code>。Windows 双击 <code>start.cmd</code>，Linux 运行 <code>python3 serve.py --quick</code>。启动器需要 Python 3.9+。直接打开 HTML 时，浏览器只能查本地资料。</p>';
  const modes='<p>连接后点击「问 Codex」或按 '+modKey+' + 回车提问。查看知识点和考题时，可点「让 Codex 讲解」。已登录但按钮尚未出现时，点「重新检测」。</p>';
- const models='<h3>自动选择模型</h3><p>提问时，知识库会在本机判断问题类型。短词和概念题优先使用快速模型，计算、比较和长题优先使用推理模型。没有可用的模型列表时，自动使用桌面客户端的默认模型。</p>';
+ const models='<h3>选择模型</h3><p>点搜索框下方的「模型」，从本机列表点选模型。选中后再点「问 Codex」或按 '+modKey+' + 回车发送。选择不会自动发送问题。可以随时切回「自动选择」，让知识库根据问题类型匹配模型。选择保存在当前浏览器和本机地址下。</p>';
  const privacy='<p>综合检索需要联网，使用当前账号的 Codex 额度。综合检索优先考虑当前列表中的匹配项。会向 Codex 提交问题、最多 3 条课程知识点及 2 道考题的相关文字，包括题干、采分点、答案和提示节选。不发送图片、原文件或整库。点击回答中的编号可核对原文。</p>';
  modal('使用说明',local+search+sources+launch+modes+models+privacy)
 }

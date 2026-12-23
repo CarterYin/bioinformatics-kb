@@ -159,7 +159,7 @@ body>header,.shell,#useBar{flex-shrink:0}
 #connection:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 #usage{margin-right:auto;text-align:left;justify-content:flex-start;color:inherit;font-weight:430}
 #retryConnection,#stopService{white-space:nowrap;color:inherit;font-weight:550;padding:0 3px}
-#useBar button:hover{text-decoration:underline;text-underline-offset:3px}
+#useBar button:not(#modelButton):hover{text-decoration:underline;text-underline-offset:3px}
 #explain{padding:6px 11px;margin-right:7px;white-space:nowrap;color:var(--forest);background:var(--soft);border:1px solid var(--line);font-size:13px;font-weight:550;border-radius:7px}
 #explain:hover{border-color:var(--accent)}
 @media(max-width:975px){#useBar{padding:5px 15px}}
@@ -169,4 +169,29 @@ body>header,.shell,#useBar{flex-shrink:0}
  .connected .meta{flex-wrap:wrap;gap:5px}.connected .meta .actions{margin-left:auto}
  #explain{font-size:12px;padding:6px 8px;margin-right:3px}
  .send{gap:3px}
+}
+#modelButton{flex:none;gap:7px;padding:3px 9px 3px 11px;white-space:nowrap;background:var(--paper);color:var(--forest);border:1px solid var(--line);border-radius:7px;line-height:1.5}
+#modelButton:hover{border-color:var(--accent)}
+#modelButton>span:first-child{color:var(--muted);font-size:12px}
+#modelName{font-weight:620;overflow:hidden;text-overflow:ellipsis;max-width:155px}
+#modelButton svg{width:15px;height:15px}
+dialog.modelDialog{width:min(390px,94vw)}
+.modelDialog #inside{padding:8px 10px 12px}
+#modelList{display:grid;gap:2px}
+.modelChoice{width:100%;justify-content:space-between;min-height:41px;line-height:1.4;padding:9px 14px;border-radius:8px;font-size:15px;font-weight:520;text-align:left;overflow-wrap:anywhere}
+.modelChoice svg{flex-shrink:0}
+.modelChoice small{display:block;color:var(--muted);font-weight:400;margin-top:3px}
+.modelChoice:hover{background:var(--hover)}
+.modelChoice[aria-pressed=true]{color:var(--forest);background:var(--soft);font-weight:620}
+.modelFoot{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-top:9px;border-top:1px solid var(--line);padding:10px 12px 1px;color:var(--muted);font-size:13px}
+#reloadModels{color:var(--accent);flex-shrink:0;font-weight:550}
+@media(max-width:930px){
+ .connected #useBar{flex-wrap:wrap;gap:4px 9px}
+ .connected #usage{order:1;flex-basis:100%}
+ #connection{margin-right:auto}
+}
+@media(max-width:460px){
+ #modelButton>span:first-child{display:none}
+ #modelName{max-width:31vw}
+ #modelButton{padding-inline:7px;gap:3px}
 }

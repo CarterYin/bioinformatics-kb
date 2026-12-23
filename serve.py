@@ -238,8 +238,7 @@ def available_models():
     if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list):
         return []
 
-    # These are routing hints only. Never send the catalog to the browser,
-    # include it in the question, or pass user-supplied model IDs to the CLI.
+    # Keep routing hints local. Only visible IDs and names belong in status.
     candidates = []
     for entry in catalog["models"]:
         if not isinstance(entry, dict) or entry.get("visibility") != "list":
@@ -249,8 +248,12 @@ def available_models():
             continue
         priority = entry.get("priority")
         description = entry.get("description")
+        name = entry.get("display_name")
+        if not isinstance(name, str) or len(name) > 120 or not name.isprintable():
+            name = slug
         candidates.append((priority if type(priority) is int else float("inf"), {
-            "id": slug, "description": description[:512] if isinstance(description, str) else ""
+            "id": slug, "name": name.strip() or slug,
+            "description": description[:512] if isinstance(description, str) else ""
         }))
     choices = {}
     for _, model in sorted(candidates, key=lambda item: item[0]):
@@ -296,8 +299,10 @@ def codex_status(srv, refresh=False):
             except (Problem, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                 connected = False
             srv.cli, srv.connected = cli, connected
+            srv.models = [{"id": item["id"], "name": item["name"]}
+                          for item in available_models()] if connected else []
             srv.login_expiry = time.monotonic() + LOGIN_TTL
-        return {"codexAvailable": bool(srv.cli), "codexConnected": srv.connected}
+        return {"codexAvailable": bool(srv.cli), "codexConnected": srv.connected, "models": srv.models}
 
 
 def rejected_model(reason, model):
@@ -326,10 +331,18 @@ def answer(data, library, cli):
         # The UI's cached indication never authorizes a request.
         if not logged_in(cli, session, env):
             raise Problem("请在这台设备上用 ChatGPT 账号登录 Codex 后重试。")
-        model = pick_model(data["q"], available_models())
+        # Re-read the catalog for each question. The browser's options may
+        # have gone stale after an account switch or a client update.
+        models = available_models()
+        selected = data.get("model", "")
+        if not isinstance(selected, str) or (selected and selected not in {item["id"] for item in models}):
+            raise Problem("所选模型不在当前可用列表中，请重新选择模型或使用自动选择。")
+        model = selected or pick_model(data["q"], models)
         try:
             return complete(cli, session, env, prompt, model)
         except ModelUnavailable:
+            if selected:
+                raise Problem("所选模型不可用，请更换模型或使用自动选择。") from None
             # A cached catalog can be stale after the account or plan changes.
             # Retry exactly once with the client's default, never on an ambiguous error.
             return complete(cli, session, env, prompt, "")
@@ -570,7 +583,7 @@ def make_server(root=ROOT, port=DEFAULT_PORT):
     srv.root, srv.library, srv.cli = root, library, cli
     srv.ask_lock = threading.Lock()
     srv.login_lock = threading.Lock()
-    srv.login_expiry, srv.connected = 0.0, False
+    srv.login_expiry, srv.connected, srv.models = 0.0, False, []
     srv.stopping = threading.Event()
     srv.quick = False
     touch(srv)

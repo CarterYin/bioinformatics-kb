@@ -2,6 +2,68 @@
 // launcher can confirm a ChatGPT login, without sending a model request.
 const useStatement='<p><strong>离线检索供考试使用。</strong>仅在考试规则允许查阅电子资料时使用，具体范围以考试要求为准。</p><p><strong>连接桌面端 Codex 仅供复习使用，考试期间请勿使用。</strong>输入文字、按回车和点击「搜索」始终只查本地资料。</p>';
 bind('usage',()=>modal('使用声明',useStatement));
+// The local service supplies the catalog. The browser only offers entries
+// in that list and the automatic option, never a free-form model name.
+const savedModel=getSetting('bioStudyModel','');
+let selectedModel=typeof savedModel==='string'?savedModel:'';
+let modelOptions=new Map();
+function modelLabel(id){
+ return id?(modelOptions.get(id)||'请重新选择'):'自动选择'
+}
+function updateModelButton(){
+ const name=modelLabel(selectedModel);
+ $('modelName').textContent=name;
+ $('modelButton').title='选择模型，当前为'+name
+}
+function showModels(){
+ if(!hasClient||busy)return;
+ modal('选择模型','<div id="modelList"></div><div class="modelFoot"><span id="modelInfo"></span><button id="reloadModels">刷新列表</button></div>','modelDialog');
+ bind('reloadModels',async()=>{
+  const button=$('reloadModels');button.disabled=true;button.textContent='正在刷新…';
+  await checkService(true,true);
+  button.disabled=false;button.textContent='刷新列表'
+ });
+ drawModelList()
+}
+function drawModelList(){
+ const list=$('modelList');
+ if(!list)return;
+ list.replaceChildren();
+ const add=(id,name)=>{
+  const button=document.createElement('button');
+  button.type='button';button.className='modelChoice';button.dataset.model=id;
+  button.setAttribute('aria-pressed',String(selectedModel===id));
+  const label=document.createElement('span');
+  label.textContent=name;
+  if(!id){
+   const hint=document.createElement('small');
+   hint.textContent='根据问题类型自动匹配';label.append(hint)
+  }
+  button.append(label);
+  if(selectedModel===id)button.insertAdjacentHTML('beforeend',icon('check',18));
+  button.onclick=()=>{
+   if(!hasClient||busy||(id&&!modelOptions.has(id)))return;
+   selectedModel=id;storeSetting('bioStudyModel',id);
+   updateModelButton();dlg.close();q.focus()
+  };
+  list.append(button)
+ };
+ add('','自动选择');
+ for(const [id,name] of modelOptions)add(id,name);
+ $('modelInfo').textContent=selectedModel&&!modelOptions.has(selectedModel)?'原模型不在当前列表，请重新选择。':
+  modelOptions.size?'选择后再提问，不会自动发送。':'暂无本机模型列表，可以使用自动选择。'
+}
+function syncModels(models){
+ const next=new Map();
+ if(Array.isArray(models))for(const row of models){
+  if(typeof row?.id==='string'&&row.id)next.set(row.id,typeof row.name==='string'&&row.name?row.name:row.id)
+ }
+ const changed=next.size!==modelOptions.size||[...next].some(([id,name])=>modelOptions.get(id)!==name);
+ modelOptions=next;
+ updateModelButton();
+ if(changed)drawModelList()
+}
+bind('modelButton',showModels);
 function renderExplain(){
  const tools=detail.querySelector('article .actions');
  const existing=$('explain');
@@ -20,11 +82,14 @@ function renderExplain(){
  tools.prepend(b)
 }
 let quick=false,stopped=false,heartbeat=0,statusPending=false,connectionId=0;
-function showConnection(connected,label){
+function showConnection(connected,label,models){
  if(hasClient!==connected)connectionId++;
  hasClient=connected;
  $('connection').textContent=label;
  $('ask').hidden=!connected;
+ $('modelButton').hidden=!connected;
+ if(connected)syncModels(models);
+ else if($('modelList'))dlg.close();
  $('retryConnection').hidden=!online||connected||stopped;
  $('stopService').hidden=!quick||stopped;
  document.body.classList.toggle('connected',connected);
@@ -49,7 +114,7 @@ async function checkService(force=false,manual=false){
   if(info.mode!=='desktop')throw Error('unavailable');
   quick=info.quick===true;
   if(navigator.onLine===false)showConnection(false,'离线 · 仅本地');
-  else if(info.codexConnected===true)showConnection(true,'Codex 已连接');
+  else if(info.codexConnected===true)showConnection(true,'Codex 已连接',info.models);
   else showConnection(false,info.codexAvailable?'Codex 未登录':'Codex 未连接');
   if(manual&&!hasClient)toast(navigator.onLine===false?'当前处于离线状态':info.codexAvailable?'请用 ChatGPT 账号登录 Codex 后重新检测':'未找到 Codex，仍可搜索本地资料')
  }catch{

@@ -346,20 +346,20 @@ function sourceName(i){
  const x=questions[i-N];return x.source_label+'　'+x.source_ref
 }
 const answerCache=new Map();
-function summaryPanel(question,ids,temp){
+function summaryPanel(question,ids,temp,modelName){
  current=-2;highlight();detail.scrollTop=0;document.body.classList.add('reading');
  const matches=temp?'':ids.map((i,n)=>{
   const badge=i<N?'<span class="badge course">知识点</span>':tierBadge(questions[i-N]);
   return '<button data-jump="'+i+'" class="jump study refJump" title="'+esc(sourceName(i))+'"><b>['+(n+1)+']</b>'+badge+'<span>'+esc(titleOf(i))+'</span>'+icon('go',15)+'</button>'
  }).join('');
- const caption=sourceCount(ids)+(temp?'　正在生成回答…':ids.length?'　点击编号查看原文':'');
+ const caption=modelName+'　·　'+sourceCount(ids)+(temp?'　正在生成回答…':ids.length?'　点击编号查看原文':'');
  const title=question.length>160?'<details class="fullQuery"><summary>'+esc(question.slice(0,120))+'…</summary><p>'+esc(question)+'</p></details>':'<h1>'+esc(question)+'</h1>';
  detail.innerHTML='<article>'+back+'<div class="meta"><span class="tag">综合结果</span>'+(temp?'':'<button class="ico" id="copyreply" title="复制结果及出处" aria-label="复制结果及出处">'+icon('copy')+'</button>')+'</div>'+title+'<div class="terms">'+esc(caption)+'</div><div class="body" id="fulltext" aria-live="polite"></div>'+(matches?'<h3>本次参考资料</h3>'+matches:'')+'</article>';
  jumps()
 }
 function showReply(){
  const {ids,question,answer}=reply;
- summaryPanel(question,ids,false);
+ summaryPanel(question,ids,false,reply.modelName);
  $('fulltext').innerHTML=esc(answer).replace(/[\[【［](\d{1,2}(?:\s*[,，、]\s*\d{1,2})*)[\]】］]/g,(m,group)=>{
   const nums=group.split(/\s*[,，、]\s*/).map(Number);
   if(nums.some(n=>n<1||n>ids.length))return m;
@@ -377,18 +377,20 @@ async function ask(){
  if(composing)return;syncInput();
  const question=q.value.trim();
  if(!hasClient||!question)return localSearch();
+ if(busy){toast('正在处理上一条搜索，请稍候。');return}
+ if(selectedModel&&!modelOptions.has(selectedModel)){showModels();return}
+ const model=selectedModel,modelName=modelLabel(model);
  const ids=mixedSources(),keys=ids.map(i=>allKeys[i]);
- const state=()=>JSON.stringify([scope,filters,q.value.trim(),connectionId]);
- const stamp=state(),key=JSON.stringify([question,keys]);
+ const state=()=>JSON.stringify([scope,filters,q.value.trim(),connectionId,selectedModel]);
+ const stamp=state(),key=JSON.stringify([model,question,keys]);
  const same=()=>stamp===state();
  if(answerCache.has(key)){reply=answerCache.get(key);rows();list.scrollTop=0;showReply();return}
- if(busy){toast('正在处理上一条搜索，请稍候。');return}
- busy=true;q.blur();summaryPanel(question,ids,true);const panel=$('fulltext');$('ask').setAttribute('aria-busy','true');
+ busy=true;$('modelButton').disabled=true;q.blur();summaryPanel(question,ids,true,modelName);const panel=$('fulltext');$('ask').setAttribute('aria-busy','true');
  try{
-  const res=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json','X-Study':'1'},body:JSON.stringify({q:question,ids,keys})});
+  const res=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json','X-Study':'1'},body:JSON.stringify({q:question,ids,keys,model})});
   const r=await res.json();if(!res.ok||!r.answer)throw new Error(r.error||'暂未获得结果。请重新启动知识库。');
   if(!same())return;
-  const response={question,ids,answer:r.answer};answerCache.set(key,response);
+  const response={question,ids,modelName,answer:r.answer};answerCache.set(key,response);
   if(answerCache.size>30)answerCache.delete(answerCache.keys().next().value);
   const keepScroll=list.scrollTop;reply=response;rows();list.scrollTop=panel.isConnected?0:keepScroll;
   if(panel.isConnected)showReply();else{highlight();list.querySelector('.row.sel')?.scrollIntoView({block:'nearest'});toast('综合结果已在列表顶部显示')}
@@ -400,7 +402,7 @@ async function ask(){
    detail.querySelector('.terms').textContent='综合检索未完成';
    panel.innerHTML='<p class="hint">'+esc(message)+'</p><button class="btn" id="retry">重试</button>';bind('retry',ask);
   }else toast(message)
- }finally{busy=false;$('ask').removeAttribute('aria-busy')}
+ }finally{busy=false;$('modelButton').disabled=false;$('ask').removeAttribute('aria-busy')}
 }
 bind('ask',ask);bind('home',()=>switchTo('all',true));bind('clear',()=>{q.value='';refresh();q.focus()});
 bind('submit',localSearch);bind('localSearch',localSearch);
@@ -471,7 +473,7 @@ function help(){
  const sources='<h3>资料范围</h3><p>'+N+' 条知识点来自 '+Object.keys(docs).length+' 份课件。单文件保留课件名和页码。若要看课件预览，将仓库中的 <code>pages</code> 文件夹放在 <code>index.html</code> 同一目录。点图放大，左右键切换引用页。</p><p>'+questions.length+' 道试题来自《生物信息学考场资料.html》。题目、答案、出处和提示按原文保存，关联条目依据共同术语匹配。左下角可打开原版题库。单文件模式下原版窗口的收藏和阅读设置可能只保留到关闭该窗口。</p><p class="flag">'+esc(meta.exam_notes)+'</p>';
  const launch='<h3>连接桌面端 Codex</h3><p>知识库会自动检测本机 Codex 和 ChatGPT 登录状态。macOS 首次可双击 <code>install-mac.command</code> 创建桌面入口，也可以直接运行 <code>start.command</code>。Windows 双击 <code>start.cmd</code>，Linux 运行 <code>python3 serve.py --quick</code>。启动器需要 Python 3.9+。直接打开 HTML 时，浏览器只能查本地资料。</p>';
  const modes='<p>连接后点击「问 Codex」或按 '+modKey+' + 回车提问。查看知识点和考题时，可点「让 Codex 讲解」。已登录但按钮尚未出现时，点「重新检测」。</p>';
- const models='<h3>自动选择模型</h3><p>提问时，知识库会在本机判断问题类型。短词和概念题优先使用快速模型，计算、比较和长题优先使用推理模型。没有可用的模型列表时，自动使用桌面客户端的默认模型。</p>';
+ const models='<h3>选择模型</h3><p>点搜索框下方的「模型」，从本机列表点选模型。选中后再点「问 Codex」或按 '+modKey+' + 回车发送。选择不会自动发送问题。可以随时切回「自动选择」，让知识库根据问题类型匹配模型。选择保存在当前浏览器和本机地址下。</p>';
  const privacy='<p>综合检索需要联网，使用当前账号的 Codex 额度。综合检索优先考虑当前列表中的匹配项。会向 Codex 提交问题、最多 3 条课程知识点及 2 道考题的相关文字，包括题干、采分点、答案和提示节选。不发送图片、原文件或整库。点击回答中的编号可核对原文。</p>';
  modal('使用说明',local+search+sources+launch+modes+models+privacy)
 }
