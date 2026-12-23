@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>生物信息学 · 本地知识库</title>
+<link rel="icon" href="data:,">
+<style>__CSS__</style>
+</head>
+<body>
+<header>
+<button class="brand" id="home" aria-label="生物信息学，返回全部资料">
+<svg viewBox="0 0 36 42" aria-hidden="true" fill="none" stroke-linecap="round" stroke-width="2.8">
+<path d="M6 4c0 21 24 12 24 34" stroke="currentColor"/><path d="M30 4c0 21-24 12-24 34" stroke="var(--ink)"/>
+<path d="M11 7h14M13 12h10m-10 18h10m-12 5h14" stroke="currentColor" opacity=".7" stroke-width="2.2"/></svg>
+<span>生物信息学<small>本地知识库</small></span></button>
+<div class="searchwrap">
+<button class="ico menu" id="menu" aria-label="选择资料与筛选条件" data-ico="menu"></button>
+<div class="search">
+<button class="ico" id="submit" data-ico="search" aria-label="提交检索"></button>
+<input id="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜索知识点或考题" placeholder="搜索知识点、考题或粘贴题干" maxlength="4000">
+<kbd id="focuskey">⌘ K</kbd><button class="ico" id="clear" data-ico="close" aria-label="清空搜索" hidden></button>
+<div class="send"><button id="ask">搜索</button><button id="mode" data-ico="down" aria-label="选择搜索模式" title="选择搜索模式" hidden></button></div>
+</div></div>
+<div class="tools">
+<button class="tool" id="calc" title="计算工具" aria-label="计算工具"><span data-ico="calc"></span><span>计算工具</span></button>
+<button class="ico" id="appearance" aria-label="阅读设置" title="阅读设置">Aa</button>
+<button class="ico" id="theme" data-ico="moon" aria-label="深色模式" title="深色模式"></button>
+<button class="ico" id="help" data-ico="help" aria-label="使用说明" title="使用说明"></button>
+</div>
+</header>
+<div class="shell">
+<aside id="left">
+<nav id="nav" aria-label="资料、收藏与筛选"></nav>
+<div class="foot">
+<button id="sources"><span data-ico="folder"></span>课件来源 <span class="count" id="doccount"></span></button>
+<a id="originalLink" href="data/生物信息学考场资料.html" target="_blank" rel="noopener noreferrer"><span data-ico="file"></span>打开原版题库<span class="count" data-ico="external"></span></a>
+</div>
+</aside>
+<div id="shade" hidden></div>
+<section class="panel" aria-label="搜索结果">
+<div id="listtop"><strong id="scope">全部资料</strong><span id="size" aria-live="polite"></span><button id="compact" class="ico" data-ico="list" title="紧凑列表" aria-label="紧凑列表"></button></div>
+<div id="filters" hidden></div>
+<div id="list"></div>
+</section>
+<main id="detail"></main>
+</div>
+<dialog id="dialog" aria-labelledby="dlgtitle"><div class="dlghead"><h2 id="dlgtitle"></h2><button data-ico="close" class="ico" id="close" aria-label="关闭"></button></div><div id="inside"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="application/json" id="data">__DATA__</script>
+__EXAM__
+<script>__JS__</script>
+</body></html>
