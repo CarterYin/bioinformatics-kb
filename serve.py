@@ -2,6 +2,9 @@
 """Serve the prebuilt library on loopback. A local Codex CLI is optional."""
 
 import argparse
+import hashlib
+import hmac
+import http.client
 import json
 import os
 import re
@@ -11,7 +14,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +24,9 @@ from urllib.request import getproxies
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PORT = 54871
+QUICK_IDLE = 30 * 60
+LOGIN_TTL = 75
+LOGIN_TIMEOUT = 4
 MAC_CLI = Path("Contents/Resources/codex-cli/bin/codex")
 MAC_ALT = Path("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
 NO_CLI = (
@@ -186,6 +194,7 @@ def run_cli(argv, session, env, payload=None, timeout=12):
     proc = subprocess.Popen(
         argv, cwd=session, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=os.name == "posix",
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     try:
         out, err = proc.communicate(payload, timeout=timeout)
@@ -202,14 +211,40 @@ def run_cli(argv, session, env, payload=None, timeout=12):
     return proc.returncode, out, err
 
 
+def logged_in(cli, session, env, timeout=12):
+    """Only accept a positive ChatGPT login. Never infer it from a CLI path."""
+    code, out, err = run_cli([str(cli), "login", "status"], session, env, timeout=timeout)
+    return code == 0 and any(
+        line.strip().lower() == "logged in using chatgpt"
+        for line in (out + "\n" + err).splitlines()
+    )
+
+
+def codex_status(srv, refresh=False):
+    """Local probe only. Never submit questions, return login output or expose paths."""
+    with srv.login_lock:
+        if refresh or time.monotonic() >= srv.login_expiry:
+            cli, connected = None, False
+            try:
+                cli = find_cli()
+                if cli:
+                    with tempfile.TemporaryDirectory(prefix="bio-status-") as session:
+                        connected = logged_in(cli, session, cli_environment(), timeout=LOGIN_TIMEOUT)
+            except (Problem, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                connected = False
+            srv.cli, srv.connected = cli, connected
+            srv.login_expiry = time.monotonic() + LOGIN_TTL
+        return {"codexAvailable": bool(srv.cli), "codexConnected": srv.connected}
+
+
 def answer(data, library, cli):
     prompt = build_prompt(data, library)
     if not cli:
         raise Problem(NO_CLI)
     env = cli_environment()
     with tempfile.TemporaryDirectory(prefix="bio-study-") as session:
-        code, out, err = run_cli([str(cli), "login", "status"], session, env)
-        if code or "logged in using chatgpt" not in (out + err).lower():
+        # The UI's cached indication never authorizes a request.
+        if not logged_in(cli, session, env):
             raise Problem("请在这台设备上用 ChatGPT 账号登录 Codex 后重试。")
         code, out, err = run_cli([str(cli), *FLAGS], session, env, prompt, timeout=100)
 
@@ -239,6 +274,90 @@ def answer(data, library, cli):
             raise Problem("当前 Codex 版本不支持所需参数，请检查版本。本地检索仍可用。")
         raise Problem("综合结果暂时不可用。请检查 Codex 登录状态、版本、网络和可用额度。")
     return text
+
+
+def quick_directory():
+    """Private per-user temporary directory. Never persist URLs in a checkout."""
+    uid = os.getuid() if os.name == "posix" else "user"
+    base = Path(tempfile.gettempdir()).resolve()
+    if ROOT == base or ROOT in base.parents:
+        raise OSError("请将系统临时目录设置在知识库之外。")
+    folder = base / f"bio-study-review-{uid}"
+    folder.mkdir(exist_ok=True, mode=0o700)
+    st = folder.lstat()
+    if (not folder.is_dir() or folder.resolve() != folder
+            or (os.name == "posix" and (st.st_uid != uid or st.st_mode & 0o077))):
+        raise OSError("本机服务临时目录权限异常。")
+    return folder
+
+
+@contextmanager
+def quick_owner(state):
+    """Hold an OS lock through service exit, including crashes and Ctrl+C."""
+    with state.with_suffix(".lock").open("a+b") as f:
+        f.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            state.unlink(missing_ok=True)
+            # Closing this descriptor releases the platform lock.
+
+
+def quick_key(root):
+    # Distinguish different copies and incompatible server versions.
+    version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(root))) + version.encode()).hexdigest()
+
+
+def proof(token, key, port, challenge):
+    message = f"review/{key}/{port}/{challenge}".encode("ascii")
+    return hmac.digest(token.encode("ascii"), message, "sha256").hex().encode("ascii")
+
+
+def existing_url(state):
+    """Never send a saved token to a possibly stale port or follow a redirect."""
+    try:
+        port, token = json.loads(state.read_bytes())
+        if (type(port) is not int or not 1 <= port <= 65535 or not isinstance(token, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token)):
+            return None
+        nonce = secrets.token_hex(16)
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=0.6)
+        try:
+            client.request("GET", "/_review/" + nonce)
+            response = client.getresponse()
+            if response.status == 200 and hmac.compare_digest(
+                    response.read(65), proof(token, state.stem, port, nonce)):
+                return f"http://127.0.0.1:{port}/{token}/"
+        finally:
+            client.close()
+    except (ValueError, OSError, TypeError, http.client.HTTPException):
+        pass
+    return None
+
+
+def touch(srv):
+    srv.last_used = time.monotonic()
+
+
+def stop_if_idle(srv):
+    if time.monotonic() - srv.last_used < QUICK_IDLE or not srv.ask_lock.acquire(False):
+        return
+    try:
+        if time.monotonic() - srv.last_used >= QUICK_IDLE:
+            srv.stopping.set()
+    finally:
+        srv.ask_lock.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -273,19 +392,33 @@ class Handler(BaseHTTPRequestHandler):
         srv = self.server
         if self.headers.get("Host") != srv.host:
             return self.respond({}, 403)
+        if srv.quick and not srv.stopping.is_set():
+            challenge = re.fullmatch(r"/_review/([a-f0-9]{32})", self.path)
+            if challenge:
+                reply = proof(srv.base.strip("/"), srv.instance, srv.server_port, challenge[1])
+                return self.respond(reply, mime="text/plain; charset=ascii")
         if self.path == srv.base:
+            touch(srv)
             try:
                 srv.library = load_library(srv.root)
             except (OSError, ValueError, KeyError, IndexError, TypeError):
                 pass  # Keep the last valid build if an update is incomplete.
-            return self.respond(srv.library[0], 200, "text/html; charset=utf-8")
-        if self.path == srv.base + "status":
-            return self.respond({"mode": "desktop", "mixedSources": True, "codexAvailable": bool(srv.cli)})
+            # The static reader blocks all connections. Only the local service page
+            # may call its own status, ask and stop endpoints.
+            page = srv.library[0].replace(b"connect-src 'none'; base-uri",
+                                          b"connect-src 'self'; base-uri", 1)
+            return self.respond(page, 200, "text/html; charset=utf-8")
+        refresh = self.path == srv.base + "status?refresh=1"
+        if self.path == srv.base + "status" or refresh:
+            touch(srv)
+            return self.respond({"mode": "desktop", "mixedSources": True,
+                                 "quick": srv.quick, **codex_status(srv, refresh)})
         name = self.path.removeprefix(srv.base)
         if self.path.startswith(srv.base) and re.fullmatch(r"pages/[0-9]+-[0-9]+\.jpg", name):
             image = srv.root / name
             try:
                 if image.is_file() and image.resolve() == image:
+                    touch(srv)
                     return self.respond(image.read_bytes(), 200, "image/jpeg")
             except (OSError, RuntimeError):
                 pass
@@ -293,8 +426,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         srv = self.server
+        stop = self.path == srv.base + "stop" and srv.quick
         if (self.headers.get("Host") != srv.host or self.headers.get("Origin") != "http://" + srv.host
-                or self.path != srv.base + "ask" or self.headers.get_content_type() != "application/json"
+                or (self.path != srv.base + "ask" and not stop)
+                or self.headers.get_content_type() != "application/json"
                 or self.headers.get("X-Study") != "1"):
             return self.respond({}, 403)
         try:
@@ -303,19 +438,27 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             self.connection.settimeout(12)
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or (stop and data):
                 raise ValueError()
         except (ValueError, OSError, RecursionError):
             return self.respond({}, 400)
         if not srv.ask_lock.acquire(False):
             return self.respond({"error": "上一条问题正在处理中，请稍候。"}, 409)
         try:
+            if srv.stopping.is_set():
+                return self.respond({"error": "本机服务已关闭。"}, 409)
+            if stop:
+                self.respond({"ok": True})
+                srv.stopping.set()
+                return
+            touch(srv)
             return self.respond({"answer": answer(data, srv.library, srv.cli)})
         except Problem as exc:
             return self.respond({"error": str(exc)}, 400)
         except Exception:
             return self.respond({"error": "本次检索未完成，请检查 Codex 客户端和网络。"}, 500)
         finally:
+            touch(srv)
             srv.ask_lock.release()
 
 
@@ -331,37 +474,81 @@ def make_server(root=ROOT, port=DEFAULT_PORT):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.root, srv.library, srv.cli = root, library, cli
     srv.ask_lock = threading.Lock()
+    srv.login_lock = threading.Lock()
+    srv.login_expiry, srv.connected = 0.0, False
+    srv.stopping = threading.Event()
+    srv.quick = False
+    touch(srv)
     srv.host = "127.0.0.1:" + str(srv.server_port)
     srv.base = "/" + secrets.token_urlsafe(32) + "/"
     return srv
 
 
+def launch(url, args):
+    print(url, flush=True)
+    if not args.no_open:
+        webbrowser.open(url)
+
+
+def run(args, state=None):
+    with make_server(port=args.port) as srv:
+        url = "http://" + srv.host + srv.base
+        srv.quick = state is not None
+        if srv.quick:
+            srv.instance = state.stem
+            srv.timeout = 0.5
+            state.write_text(json.dumps([srv.server_port, srv.base.strip("/")]), encoding="ascii")
+        print("生物信息学知识库 · 启动后自动检查 Codex 的本机登录状态。")
+        if srv.quick:
+            print("本机服务连续 30 分钟无访问后自动退出。")
+        else:
+            print("按 Ctrl+C 关闭本机服务。")
+        if srv.cli:
+            print("输入时仅查本机。登录后，综合检索向 Codex 提交问题、最多 3 条知识点和 2 道考题的文字节选。")
+            print("回车仅查本地。桌面端 Codex 仅供复习，可点击「问 Codex」提问。")
+        else:
+            print(NO_CLI)
+        launch(url, args)
+        if not srv.quick:
+            return srv.serve_forever()
+        while not srv.stopping.is_set():
+            srv.handle_request()
+            stop_if_idle(srv)
+
+
+def quick_start(args):
+    state = quick_directory() / (quick_key(ROOT) + ".json")
+    deadline = time.monotonic() + 6
+    while True:
+        with quick_owner(state) as owner:
+            if owner:
+                state.unlink(missing_ok=True)
+                return run(args, state)
+            url = existing_url(state)
+            if url:
+                return launch(url, args)
+        if time.monotonic() >= deadline:
+            raise OSError("已有本机服务尚未准备好，请稍后重试。")
+        time.sleep(0.1)
+
+
 def main():
     parser = argparse.ArgumentParser(description="启动生物信息学知识库的本机服务")
+    parser.add_argument("--quick", action="store_true", help="复用同一份知识库的本机服务，空闲 30 分钟后退出")
     parser.add_argument("--no-open", action="store_true", help="只显示网址，不自动打开浏览器")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本机端口，0 表示自动分配")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("端口必须介于 0 与 65535 之间。")
     try:
-        srv = make_server(port=args.port)
+        if args.quick:
+            quick_start(args)
+        else:
+            run(args)
+    except KeyboardInterrupt:
+        pass
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(1, f"启动失败，请检查 index.html 与本机端口。{exc}\n")
-    with srv:
-        url = "http://" + srv.host + srv.base
-        print("已在本机启动知识库。按 Ctrl+C 关闭。")
-        if srv.cli:
-            print("输入时仅查本机。综合检索会向 Codex 提交问题、最多 3 条知识点和 2 道考题的文字节选。")
-            print("使用当前设备的 ChatGPT 账号和联网额度。Shift + 回车仅查本地。")
-        else:
-            print(NO_CLI)
-        print(url, flush=True)
-        if not args.no_open:
-            webbrowser.open(url)
-        try:
-            srv.serve_forever()
-        except KeyboardInterrupt:
-            pass
 
 
 if __name__ == "__main__":

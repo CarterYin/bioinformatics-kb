@@ -105,6 +105,7 @@ def reader(db, questions, exam):
         "__EXAM_SEARCH__": read(SRC / "bank-search.js"),
         "__EXAM_VIEW__": read(SRC / "view.js"),
         "__CALCS__": read(SRC / "calcs.js"),
+        "__REVIEW__": read(SRC / "review.js"),
         "__CROSS__": stable_json(build_links(db["cards"], questions)),
     })
     html = fill(read(SRC / "index.template.html"), {

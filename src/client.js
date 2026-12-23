@@ -28,7 +28,7 @@ by('[data-ico]',e=>e.innerHTML=icon(e.dataset.ico));
 const palette=['#76906b','#c58341','#268372','#6278a4','#8c7a5f','#9374a0','#c26c59','#5e8c9c','#8d7eae','#a6964f','#458682','#6b8677'];
 const dot=t=>'<i class="dot" style="--color:'+palette[topics.indexOf(t)]+'"></i>';
 const q=$('q'),dlg=$('dialog'),detail=$('detail'),box=$('inside'),list=$('list'),online=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\/[a-zA-Z0-9_-]{43}\/$/.test(location.pathname);
-let hasClient=online;
+let hasClient=false;
 const modKey=/Mac|iPad|iPhone|iPod/i.test(navigator.platform||'')?'⌘':'Ctrl';
 $('focuskey').textContent=modKey+' K';
 const N=cards.length, allKeys=[...cards.map(c=>c.key),...questions.map(x=>'exam:'+x.id)];
@@ -40,7 +40,7 @@ const getSetting=(key,d)=>{try{return JSON.parse(localStorage.getItem(key)??'nul
 function storeSetting(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{toast('设置和收藏仅在当前页面保留')}}
 let scope='all',filters={},current=0,results=[],timer,active=null,reply=null,busy=false,questionHits=new Map(),lastSearch=null;
 let saved=new Set([].concat(getSetting('bioStudySaved',[])).filter(k=>allKeys.includes(k)));
-let prefs={size:17,compact:false,points:false,theme:'light',mode:'auto',...getSetting('bioStudyView',{})};
+let prefs={size:17,compact:false,points:false,theme:'light',...getSetting('bioStudyView',{})};
 const savedHas=i=>saved.has(allKeys[i]);
 const isSmall=()=>matchMedia('(max-width:710px)').matches;
 function toast(t){clearTimeout(timer);$('toast').textContent=t;$('toast').hidden=false;timer=setTimeout(()=>$('toast').hidden=true,2600)}
@@ -228,20 +228,20 @@ function toggleSave(){
  nav();if(scope==='fav'&&!saved.has(k))return refresh();
  const prev=list.scrollTop;rows();list.scrollTop=prev;highlight();saveIcon();
 }
-function saveIcon(){const on=savedHas(current);$('save').classList.toggle('on',on);$('save').title=on?'取消收藏':'收藏';$('save').setAttribute('aria-label',$('save').title);$('save').setAttribute('aria-pressed',on)}
+function saveIcon(){renderExplain();const on=savedHas(current);$('save').classList.toggle('on',on);$('save').title=on?'取消收藏':'收藏';$('save').setAttribute('aria-label',$('save').title);$('save').setAttribute('aria-pressed',on)}
 const back='<button class="back" id="back">'+icon('left',16)+'返回列表</button>';
 function highlight(){
  by('.row',b=>{const on=b.dataset.id===String(current)||(b.id==='showReply'&&current===-2);b.classList.toggle('sel',on);b.setAttribute('aria-current',on?'true':'false')});
 }
 function read(){
- highlight();detail.scrollTop=0;updateMode();
+ highlight();detail.scrollTop=0;
  if(current>=N)return readExam(questions[current-N]);
  const c=cards[current];
  if(!c){detail.innerHTML='<article><h1>'+(scope==='fav'&&!saved.size?'还没有收藏':'没有匹配结果')+'</h1><p class="terms">试试其他关键词，或调整左侧的筛选条件。</p></article>';return}
  const refs=groupRefs(c);
  detail.innerHTML='<article>'+back+'<div class="meta"><span class="tag">'+dot(c.topic)+esc(c.topic)+'</span><div class="actions"><button class="ico" id="copy" aria-label="复制知识点及出处" title="复制知识点及出处">'+icon('copy',19)+'</button><button class="ico" id="save">'+icon('book',19)+'</button></div></div><h1>'+mark(c.title)+'</h1><div class="terms">'+matchingTerms(c)+'</div><p class="body">'+mark(c.body)+'</p>'+
  (c.example?'<div class="example" id="example"></div>':'')+
- (c.note?'<p class="flag">'+esc(c.note)+' <a target="_blank" rel="noreferrer" href="'+esc(c.url)+'">Illumina 质量分数说明 ↗</a></p>':'')+
+ (c.note?'<p class="flag">'+esc(c.note)+(online&&c.url?' <a target="_blank" rel="noreferrer" href="'+esc(c.url)+'">Illumina 质量分数说明 ↗</a>':'')+'</p>':'')+
  relatedSection(current)+'<h3>课件出处</h3>'+refs.map(({d,range,pages},i)=>'<button class="source" data-src="'+i+'" title="'+esc(docs[d].name)+'"><i class="preview-thumb" aria-hidden="true">'+icon('file',22)+'</i><span>'+esc(docs[d].label)+'<small>'+docs[d].name.split('.').pop().toUpperCase()+'　·　第 '+range+' 页</small></span>'+icon('go',16)+'</button>').join('')+
  '<h3>相关知识点</h3>'+c.related.map(i=>'<button class="jump" data-jump="'+i+'">'+esc(cards[i].title)+icon('go',15)+'</button>').join('')+'</article>';
  by('[data-src]',b=>{
@@ -348,13 +348,13 @@ function sourceName(i){
 const answerCache=new Map();
 function summaryPanel(question,ids,temp){
  current=-2;highlight();detail.scrollTop=0;document.body.classList.add('reading');
- const matches=ids.map((i,n)=>{
+ const matches=temp?'':ids.map((i,n)=>{
   const badge=i<N?'<span class="badge course">知识点</span>':tierBadge(questions[i-N]);
   return '<button data-jump="'+i+'" class="jump study refJump" title="'+esc(sourceName(i))+'"><b>['+(n+1)+']</b>'+badge+'<span>'+esc(titleOf(i))+'</span>'+icon('go',15)+'</button>'
  }).join('');
  const caption=sourceCount(ids)+(temp?'　正在生成回答…':ids.length?'　点击编号查看原文':'');
  const title=question.length>160?'<details class="fullQuery"><summary>'+esc(question.slice(0,120))+'…</summary><p>'+esc(question)+'</p></details>':'<h1>'+esc(question)+'</h1>';
- detail.innerHTML='<article>'+back+'<div class="meta"><span class="tag">综合结果</span>'+(temp?'':'<button class="ico" id="copyreply" title="复制结果及出处" aria-label="复制结果及出处">'+icon('copy')+'</button>')+'</div>'+title+'<div class="terms">'+esc(caption)+'</div><div class="body" id="fulltext" aria-live="polite"></div>'+(ids.length?'<h3>本次参考资料</h3>'+matches:'')+'</article>';
+ detail.innerHTML='<article>'+back+'<div class="meta"><span class="tag">综合结果</span>'+(temp?'':'<button class="ico" id="copyreply" title="复制结果及出处" aria-label="复制结果及出处">'+icon('copy')+'</button>')+'</div>'+title+'<div class="terms">'+esc(caption)+'</div><div class="body" id="fulltext" aria-live="polite"></div>'+(matches?'<h3>本次参考资料</h3>'+matches:'')+'</article>';
  jumps()
 }
 function showReply(){
@@ -373,13 +373,12 @@ function localSearch(){
  if(results.length){select(results.includes(current)?current:results[0],true);q.blur()}
  else toast('没有匹配的本地资料')
 }
-async function ask(explicit=false){
+async function ask(){
  if(composing)return;syncInput();
  const question=q.value.trim();
- const force=explicit===true&&hasClient&&prefs.mode!=='local';
- if((!usesDesktop()&&!force)||!question)return localSearch();
+ if(!hasClient||!question)return localSearch();
  const ids=mixedSources(),keys=ids.map(i=>allKeys[i]);
- const state=()=>JSON.stringify([scope,filters,q.value.trim(),prefs.mode]);
+ const state=()=>JSON.stringify([scope,filters,q.value.trim(),connectionId]);
  const stamp=state(),key=JSON.stringify([question,keys]);
  const same=()=>stamp===state();
  if(answerCache.has(key)){reply=answerCache.get(key);rows();list.scrollTop=0;showReply();return}
@@ -388,22 +387,23 @@ async function ask(explicit=false){
  try{
   const res=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json','X-Study':'1'},body:JSON.stringify({q:question,ids,keys})});
   const r=await res.json();if(!res.ok||!r.answer)throw new Error(r.error||'暂未获得结果。请重新启动知识库。');
+  if(!same())return;
   const response={question,ids,answer:r.answer};answerCache.set(key,response);
   if(answerCache.size>30)answerCache.delete(answerCache.keys().next().value);
-  if(!same())return;
   const keepScroll=list.scrollTop;reply=response;rows();list.scrollTop=panel.isConnected?0:keepScroll;
   if(panel.isConnected)showReply();else{highlight();list.querySelector('.row.sel')?.scrollIntoView({block:'nearest'});toast('综合结果已在列表顶部显示')}
  }catch(e){
   if(!same())return;
-  const message=e instanceof TypeError?'本地服务暂时不可用。请重新运行 serve.py，并使用新打开的页面。':e.message;
+  const message=e instanceof TypeError?'本地服务暂时不可用。请重新打开知识库。':e.message;
+  checkService(true);
   if(panel.isConnected){
    detail.querySelector('.terms').textContent='综合检索未完成';
-   panel.innerHTML='<p class="hint">'+esc(message)+'</p><button class="btn" id="retry">重试</button>';bind('retry',()=>ask(true));
+   panel.innerHTML='<p class="hint">'+esc(message)+'</p><button class="btn" id="retry">重试</button>';bind('retry',ask);
   }else toast(message)
  }finally{busy=false;$('ask').removeAttribute('aria-busy')}
 }
 bind('ask',ask);bind('home',()=>switchTo('all',true));bind('clear',()=>{q.value='';refresh();q.focus()});
-bind('submit',ask);
+bind('submit',localSearch);bind('localSearch',localSearch);
 bind('menu',()=>menu(!$('left').classList.contains('show')));bind('shade',()=>menu(false));bind('sources',()=>{menu(false);files()});bind('help',help);bind('close',()=>dlg.close());
 dlg.onclose=()=>{active=null;box.innerHTML=''};dlg.onclick=e=>{if(e.target===dlg&& (e.clientX<dlg.getBoundingClientRect().left||e.clientX>dlg.getBoundingClientRect().right||e.clientY<dlg.getBoundingClientRect().top||e.clientY>dlg.getBoundingClientRect().bottom))dlg.close()};
 // Chromium can commit Chinese text with a final isComposing input and
@@ -430,33 +430,18 @@ document.addEventListener('keydown',e=>{
  if(e.key==='/'&&e.target!==q&&!e.ctrlKey&&!e.metaKey){e.preventDefault();q.focus();q.select();return}
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();q.select();q.focus();return}
  if(e.key==='Escape'){menu(false);if(isSmall()&&document.body.classList.contains('reading'))document.body.classList.remove('reading');else if(q.value){q.value='';refresh()}return}
- if(e.key==='Enter'&&e.target===q){e.preventDefault();if(e.shiftKey)localSearch();else if(!online&&(e.metaKey||e.ctrlKey))toast('当前仅查本地。请运行 serve.py 启用综合检索，详见使用说明。');else ask(e.metaKey||e.ctrlKey);return}
+ if(e.key==='Enter'&&e.target===q){
+  e.preventDefault();
+  if(!e.shiftKey&&(e.metaKey||e.ctrlKey)&&hasClient)ask();
+  else localSearch();
+  return
+ }
  if(e.target===q&&results.length){
 
  if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();select(results[Math.max(0,Math.min(results.length-1,results.indexOf(current)+(e.key==='ArrowDown'?1:-1)))],true)}
  }
 });
-function usesDesktop(){
- if(!hasClient)return false;
- if(prefs.mode==='auto')return scope!=='exam'&&!filters.type&&!filters.tier&&!filters.chapter&&current<N;
- return prefs.mode==='online'
-}
-function updateMode(){
- const use=usesDesktop();
- $('mode').hidden=!online;
- $('ask').textContent=use||!online?'搜索':'本地搜索';
- $('ask').title=use?'综合检索课程知识点和考题，Shift + 回车仅查本地':hasClient&&prefs.mode==='auto'?'回车仅查本地，'+modKey+' + 回车综合检索知识点和考题':'搜索本机资料';
- $('submit').title=$('ask').title
-}
-function searchMode(){
- if(online&&!hasClient){
-  modal('当前仅查本地','<p>未找到兼容的 Codex 客户端。搜索、阅读和计算工具可以继续使用。</p><p>如需综合检索，请在这台设备上安装并登录兼容的 Codex，然后重启本地服务。也可将 <code>CODEX_BIN</code> 设置为可信可执行文件的绝对路径。</p>');
-  return
- }
- const choices=[['auto','自动','查看试题时回车仅查本地，按 '+modKey+' + 回车可同时参考知识点和考题。'],['local','仅本地','只搜索本机资料，断网也能使用。'],['online','综合检索','回车或点击搜索，同时参考课程知识点和考场资料。']];
- modal('搜索模式',choices.map(([id,title,sub])=>'<button class="option" data-mode="'+id+'"><span><strong>'+title+'</strong><small>'+sub+'</small></span>'+(prefs.mode===id?icon('check'): '')+'</button>').join('')+'<p class="hint">输入时仅在本机匹配。Shift + 回车只查本地。综合检索将问题、最多 3 条课程知识点和 2 道考题的文字节选交给本机的 Codex CLI，不发送图片和原文件。</p>');
- by('[data-mode]',b=>b.onclick=()=>{prefs.mode=b.dataset.mode;applyPrefs();dlg.close();q.focus();if(busy&&current===-2)refresh()})
-}
+__REVIEW__
 function applyPrefs(){
  prefs.size=Math.max(14,Math.min(23,Number(prefs.size)||17));
  document.body.style.setProperty('--read',prefs.size+'px');
@@ -466,7 +451,7 @@ function applyPrefs(){
  for(const [id,name,svg,on] of [['theme',dark?'浅色模式':'深色模式',dark?'sun':'moon',dark],['compact',prefs.compact?'标准列表':'紧凑列表',prefs.compact?'roomy':'list',prefs.compact]]){
   $(id).title=name;$(id).setAttribute('aria-label',name);$(id).innerHTML=icon(svg);$(id).setAttribute('aria-pressed',!!on)
  }
- updateMode();storeSetting('bioStudyView',prefs)
+ storeSetting('bioStudyView',prefs)
 }
 function appearance(){
  modal('阅读设置','<div class="pref"><strong>正文字号</strong><div class="step"><button id="smaller" aria-label="减小字号">'+icon('minus',16)+'</button><span id="textSize"></span><button id="bigger" aria-label="增大字号">'+icon('plus',16)+'</button></div></div><div class="sample">N50 和 L50 怎么计算</div>'+
@@ -481,15 +466,15 @@ function appearance(){
  bind('defaults',()=>{Object.assign(prefs,{size:17,compact:false,points:false,theme:'light'});applyPrefs();if($('answerBlock'))$('answerBlock').open=true;appearance()})
 }
 function help(){
- const local='<h3>离线使用</h3><p>双击 <code>index.html</code> 即可搜索、阅读和使用计算工具，不需要安装程序或登录。点击书签收藏资料，点击 Aa 调整阅读方式。收藏和阅读设置保存在当前浏览器中，换设备或打开地址后不会自动同步。</p>';
+ const local='<h3>使用声明</h3>'+useStatement+'<h3>离线使用</h3><p>双击 <code>index.html</code> 即可搜索、阅读和使用计算工具，不需要安装程序或登录。点击书签收藏资料，点击 Aa 调整阅读方式。收藏和阅读设置保存在当前浏览器中，换设备或打开地址后不会自动同步。</p>';
  const search='<h3>搜索与阅读</h3><p>输入时只在本机检索。可粘贴题干，也可用空格组合关键词。左侧可按来源、题型和章节筛选。按 / 或 '+modKey+' + K 聚焦搜索框，用上下键选择，Esc 清空。</p>';
  const sources='<h3>资料范围</h3><p>'+N+' 条知识点来自 '+Object.keys(docs).length+' 份课件。单文件保留课件名和页码。若要看课件预览，将仓库中的 <code>pages</code> 文件夹放在 <code>index.html</code> 同一目录。点图放大，左右键切换引用页。</p><p>'+questions.length+' 道试题来自《生物信息学考场资料.html》。题目、答案、出处和提示按原文保存，关联条目依据共同术语匹配。左下角可打开原版题库。单文件模式下原版窗口的收藏和阅读设置可能只保留到关闭该窗口。</p><p class="flag">'+esc(meta.exam_notes)+'</p>';
- const launch='<h3>可选的综合检索</h3><p>在完整仓库的根目录中运行 <code>python3 serve.py</code>，Windows 可用 <code>py -3 serve.py</code>。请使用自动打开的页面。每台设备需安装兼容的 Codex CLI 并登录 ChatGPT 账号，综合检索需要联网并消耗该账号的 Codex 用量。未登录时仍可用本地检索。</p>';
- const modes=hasClient?'<p>点击搜索旁的下箭头选择模式。默认自动模式下，查看试题或进入考场题库时回车只查本地，其他时候回车获取综合结果。自动模式下也可按 '+modKey+' + 回车直接综合检索。Shift + 回车始终只查本机。刷新可清除综合结果缓存，回到终端按 Ctrl + C 停止服务。</p>':'<p>当前页面只查本机。运行本地服务并安装兼容的 Codex 后方可使用综合检索。</p>';
- const privacy='<p>综合检索优先考虑当前列表中的匹配项。会向 Codex 提交问题、最多 3 条课程知识点及 2 道考题的相关文字，包括题干、采分点、答案和提示节选。不发送图片、原文件或整库。点击回答中的编号可核对原文。</p>';
+ const launch='<h3>连接桌面端 Codex</h3><p>知识库会自动检测本机 Codex 和 ChatGPT 登录状态。macOS 首次可双击 <code>install-mac.command</code> 创建桌面入口，也可以直接运行 <code>start.command</code>。Windows 双击 <code>start.cmd</code>，Linux 运行 <code>python3 serve.py --quick</code>。启动器需要 Python 3.9+。直接打开 HTML 时，浏览器只能查本地资料。</p>';
+ const modes='<p>连接后点击「问 Codex」或按 '+modKey+' + 回车提问。查看知识点和考题时，可点「让 Codex 讲解」。已登录但按钮尚未出现时，点「重新检测」。</p>';
+ const privacy='<p>综合检索需要联网，使用当前账号的 Codex 额度。综合检索优先考虑当前列表中的匹配项。会向 Codex 提交问题、最多 3 条课程知识点及 2 道考题的相关文字，包括题干、采分点、答案和提示节选。不发送图片、原文件或整库。点击回答中的编号可核对原文。</p>';
  modal('使用说明',local+search+sources+launch+modes+privacy)
 }
-bind('mode',searchMode);bind('appearance',appearance);
+bind('appearance',appearance);
 bind('theme',()=>{prefs.theme=prefs.theme==='dark'?'light':'dark';applyPrefs()});
 bind('compact',()=>{prefs.compact=!prefs.compact;applyPrefs();list.querySelector('.row.sel')?.scrollIntoView({block:'nearest'})});
 bind('calc',()=>openCalculators());
@@ -512,7 +497,4 @@ function originalView(){
 }
 originalView();
 applyPrefs();nav();refresh();
-// Only the optional loopback server can advertise a local Codex installation.
-if(online)fetch('status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(s=>{
- if(s?.codexAvailable===false){hasClient=false;updateMode()}
-}).catch(()=>{});
+monitorConnection();

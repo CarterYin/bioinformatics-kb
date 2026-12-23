@@ -61,6 +61,43 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(directory, "中文 空格")
             self.assertIn("参考答案", payload)
 
+    def test_login_cache_refresh_and_sign_out(self):
+        srv = SimpleNamespace(login_lock=threading.Lock(), login_expiry=0.0)
+        success = (0, "", "Logged in using ChatGPT\n")
+        signed_out = (1, "Not logged in", "")
+        with patch.object(serve, "cli_environment", return_value={}), \
+                patch.object(serve, "find_cli", side_effect=["old", "new", None]) as find, \
+                patch.object(serve.tempfile, "TemporaryDirectory") as tmp, \
+                patch.object(serve.time, "monotonic", return_value=10.0) as now, \
+                patch.object(serve, "run_cli", side_effect=[success, signed_out, signed_out]) as run:
+            tmp.return_value.__enter__.return_value = "session"
+            self.assertEqual(serve.codex_status(srv), {"codexAvailable": True, "codexConnected": True})
+            run.assert_called_once_with(["old", "login", "status"], "session", {}, timeout=4)
+            now.return_value = 70.0
+            self.assertTrue(serve.codex_status(srv)["codexConnected"])
+            self.assertEqual(find.call_count, 1)
+            with self.assertRaisesRegex(serve.Problem, "登录"):
+                serve.answer(QUERY, LIBRARY, srv.cli)
+            self.assertEqual(serve.codex_status(srv, refresh=True),
+                             {"codexAvailable": True, "codexConnected": False})
+            run.assert_called_with(["new", "login", "status"], "session", {}, timeout=4)
+            now.return_value += serve.LOGIN_TTL
+            self.assertEqual(serve.codex_status(srv), {"codexAvailable": False, "codexConnected": False})
+            self.assertEqual(run.call_count, 3)
+            self.assertTrue(all(c.args[0][1:] == ["login", "status"] for c in run.call_args_list))
+
+    def test_login_errors_fail_closed(self):
+        srv = SimpleNamespace(login_lock=threading.Lock(), login_expiry=0.0)
+        failures = [serve.Problem("timeout"), OSError("missing"), (0, "Not logged in using ChatGPT", ""),
+                    (0, "Logged in using an API key", ""), (1, "Logged in using ChatGPT", "")]
+        with patch.object(serve, "cli_environment", return_value={}), \
+                patch.object(serve, "find_cli", return_value="mock"), \
+                patch.object(serve.tempfile, "TemporaryDirectory"), \
+                patch.object(serve, "run_cli", side_effect=failures):
+            for _ in failures:
+                self.assertEqual(serve.codex_status(srv, refresh=True),
+                                 {"codexAvailable": True, "codexConnected": False})
+
     def test_prebuilt_page(self):
         if not (serve.ROOT / "index.html").is_file():
             self.skipTest("Run in a checkout with index.html to check the embedded data.")
@@ -70,10 +107,11 @@ class PortableTests(unittest.TestCase):
     def test_http_guards(self):
         host = "127.0.0.1:54871"
         srv = SimpleNamespace(root=serve.ROOT, host=host, base="/random/", cli=None,
-                              library=LIBRARY, ask_lock=threading.Lock())
+                              library=LIBRARY, ask_lock=threading.Lock(), quick=False,
+                              stopping=threading.Event())
 
-        def status(origin, url="/random/ask", header="1"):
-            payload = json.dumps(QUERY).encode()
+        def status(origin, url="/random/ask", header="1", data=QUERY):
+            payload = json.dumps(data).encode()
             headers = (f"POST {url} HTTP/1.0\r\nHost: {host}\r\nOrigin: {origin}\r\n"
                        f"X-Study: {header}\r\nContent-Type: application/json\r\n"
                        f"Content-Length: {len(payload)}\r\n\r\n")
@@ -90,7 +128,81 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(status("http://" + host, "/ask"), 403)
             self.assertEqual(status("http://" + host, header="0"), 403)
             self.assertEqual(status("http://" + host), 200)
+            origin = "http://" + host
+            stop = "/random/stop"
+            self.assertEqual(status(origin, stop, data={}), 403)
+            srv.quick = True
+            self.assertEqual(status("https://example.invalid", stop, data={}), 403)
+            self.assertEqual(status(origin, stop, "0", {}), 403)
+            self.assertEqual(status(origin, "/stop", data={}), 403)
+            self.assertEqual(status(origin, stop, data=QUERY), 400)
+            with srv.ask_lock:
+                self.assertEqual(status(origin, stop, data={}), 409)
+            self.assertFalse(srv.stopping.is_set())
+            self.assertEqual(status(origin, stop, data={}), 200)
+            self.assertTrue(srv.stopping.is_set())
+            self.assertEqual(status(origin), 409)
             mock.assert_called_once_with(QUERY, LIBRARY, None)
+
+    def test_idle_only_after_30_minutes_and_not_busy(self):
+        srv = SimpleNamespace(last_used=1.0, ask_lock=threading.Lock(), stopping=threading.Event())
+        with patch.object(serve.time, "monotonic", return_value=1800.0):
+            serve.stop_if_idle(srv)
+            self.assertFalse(srv.stopping.is_set())
+        with patch.object(serve.time, "monotonic", return_value=1801.0):
+            with srv.ask_lock:
+                serve.stop_if_idle(srv)
+                self.assertFalse(srv.stopping.is_set())
+            serve.stop_if_idle(srv)
+            self.assertTrue(srv.stopping.is_set())
+
+    def test_reuse_requires_proof_without_sending_token(self):
+        token = "t" * 43
+        nonce = "1" * 32
+        state = SimpleNamespace(stem="instance", read_bytes=lambda: json.dumps([60200, token]).encode())
+        with patch.object(serve.http.client, "HTTPConnection") as connect, \
+                patch.object(serve.secrets, "token_hex", return_value=nonce):
+            client = connect.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b"invalid"
+            self.assertIsNone(serve.existing_url(state))
+            connect.assert_called_with("127.0.0.1", 60200, timeout=0.6)
+            client.request.assert_called_with("GET", "/_review/" + nonce)
+            response.read.return_value = serve.proof(token, state.stem, 60200, nonce)
+            self.assertEqual(serve.existing_url(state), f"http://127.0.0.1:60200/{token}/")
+            state.stem = "other"
+            self.assertIsNone(serve.existing_url(state))
+
+    def test_local_csp_and_status(self):
+        host = "127.0.0.1:54871"
+        html = b"connect-src 'none'; base-uri" * 2
+        library = (html, CARDS, {})
+        srv = SimpleNamespace(root=serve.ROOT, host=host, base="/random/", cli=None,
+                              library=library, quick=True, stopping=threading.Event(),
+                              login_lock=threading.Lock(), login_expiry=0.0)
+
+        def get(path):
+            headers = f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n"
+            output = bytearray()
+            conn = SimpleNamespace(makefile=lambda *args: io.BytesIO(headers.encode()),
+                                   sendall=lambda data: output.extend(data))
+            serve.Handler(conn, ("127.0.0.1", 1), srv)
+            return bytes(output).split(b"\r\n\r\n", 1)[1]
+
+        with patch.object(serve, "load_library", return_value=library):
+            self.assertEqual(get("/random/"), b"connect-src 'self'; base-uriconnect-src 'none'; base-uri")
+            self.assertEqual(library[0], html)
+            with patch.object(serve, "find_cli", return_value=None) as find:
+                status = json.loads(get("/random/status"))
+                self.assertTrue(status["quick"])
+                self.assertFalse(status["codexAvailable"])
+                self.assertFalse(status["codexConnected"])
+                srv.quick = False
+                self.assertFalse(json.loads(get("/random/status"))["quick"])
+                self.assertEqual(find.call_count, 1)
+                self.assertFalse(json.loads(get("/random/status?refresh=1"))["codexConnected"])
+                self.assertEqual(find.call_count, 2)
 
 
 if __name__ == "__main__":
