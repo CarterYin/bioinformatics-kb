@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from urllib.request import getproxies
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_PORT = 54871
+DEFAULT_PORT = 54872
 QUICK_IDLE = 30 * 60
 LOGIN_TTL = 75
 LOGIN_TIMEOUT = 4
@@ -32,8 +32,8 @@ MODEL_CACHE_LIMIT = 8 * 1024 * 1024
 MAC_CLI = Path("Contents/Resources/codex-cli/bin/codex")
 MAC_ALT = Path("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
 NO_CLI = (
-    "未找到可用的 Codex。可直接打开 index.html 离线使用，或安装并登录兼容的 Codex，"
-    "将 CODEX_BIN 设为可信可执行文件的绝对路径后重启。Windows 请指定 codex.exe。"
+    "未找到可用的桌面客户端。可直接打开 知识库.html 离线使用，或安装并登录兼容的桌面客户端，"
+    "然后重新打开知识库。"
 )
 # Keep the original read-only, tool-disabled profile. Fail closed if unsupported.
 FLAGS = (
@@ -54,7 +54,7 @@ class Problem(Exception):
 
 
 def load_library(root):
-    page = (root / "index.html").read_bytes()
+    page = (root / "知识库.html").read_bytes()
 
     def read_data(name):
         tag = ('<script type="application/json" id="' + name + '">').encode()
@@ -153,7 +153,7 @@ def build_prompt(data, library):
     if data.get("keys") != keys:
         raise Problem("知识库已更新，请刷新页面后再试。")
     if sum(i >= size for i in ids) > 2 or sum(i < size for i in ids) > 3:
-        raise Problem("请刷新页面后重新进行综合检索。")
+        raise Problem("请刷新页面后重新进行深度检索。")
 
     q = q.strip()
     notes = []
@@ -209,7 +209,7 @@ def run_cli(argv, session, env, payload=None, timeout=12):
         except ProcessLookupError:
             pass
         proc.wait(timeout=5)
-        raise Problem("综合检索超时。请检查 Codex 连接和系统代理后重试。") from None
+        raise Problem("深度检索超时。请检查网络连接和系统代理后重试。") from None
     return proc.returncode, out, err
 
 
@@ -330,7 +330,7 @@ def answer(data, library, cli):
     with tempfile.TemporaryDirectory(prefix="bio-study-") as session:
         # The UI's cached indication never authorizes a request.
         if not logged_in(cli, session, env):
-            raise Problem("请在这台设备上用 ChatGPT 账号登录 Codex 后重试。")
+            raise Problem("请在这台设备上用 ChatGPT 账号登录桌面客户端 后重试。")
         # Re-read the catalog for each question. The browser's options may
         # have gone stale after an account switch or a client update.
         models = available_models()
@@ -371,16 +371,16 @@ def complete(cli, session, env, prompt, model):
     if code or not done or not text:
         reason = (err + " ".join(errors)).lower()
         if any(s in reason for s in ("limit", "quota", "credits", "429")):
-            raise Problem("当前账号的 Codex 额度或请求频率已达上限，请稍后再试。")
+            raise Problem("当前账号的模型额度或请求频率已达上限，请稍后再试。")
         if any(s in reason for s in ("401", "sign in", "log in", "login", "refresh token")):
-            raise Problem("请在当前设备上重新登录 Codex。")
+            raise Problem("请在当前设备上重新登录桌面客户端。")
         if any(s in reason for s in ("timeout", "timed out", "connection error", "network error")):
-            raise Problem("综合检索未完成，请检查网络后重试。")
+            raise Problem("深度检索未完成，请检查网络后重试。")
         if model and not text and rejected_model(reason, model):
             raise ModelUnavailable()
         if any(s in reason for s in ("unexpected argument", "unknown feature", "invalid value")):
-            raise Problem("当前 Codex 版本不支持所需参数，请检查版本。本地检索仍可用。")
-        raise Problem("综合结果暂时不可用。请检查 Codex 登录状态、版本、网络和可用额度。")
+            raise Problem("当前桌面客户端版本不支持所需参数，请检查版本。本地检索仍可用。")
+        raise Problem("深度检索结果暂时不可用。请检查登录状态、版本、网络和可用额度。")
     return text
 
 
@@ -564,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
         except Problem as exc:
             return self.respond({"error": str(exc)}, 400)
         except Exception:
-            return self.respond({"error": "本次检索未完成，请检查 Codex 客户端和网络。"}, 500)
+            return self.respond({"error": "本次检索未完成，请检查桌面客户端和网络。"}, 500)
         finally:
             touch(srv)
             srv.ask_lock.release()
@@ -606,14 +606,14 @@ def run(args, state=None):
             srv.instance = state.stem
             srv.timeout = 0.5
             state.write_text(json.dumps([srv.server_port, srv.base.strip("/")]), encoding="ascii")
-        print("生物信息学知识库 · 启动后自动检查 Codex 的本机登录状态。")
+        print("生物信息学知识库 · 启动后自动检查本机登录状态。")
         if srv.quick:
             print("本机服务连续 30 分钟无访问后自动退出。")
         else:
             print("按 Ctrl+C 关闭本机服务。")
         if srv.cli:
-            print("输入时仅查本机。登录后，综合检索向 Codex 提交问题、最多 3 条知识点和 2 道考题的文字节选。")
-            print("回车仅查本地。桌面端 Codex 仅供复习，可点击「问 Codex」提问。")
+            print("输入时仅查本机。登录后，深度检索向所选模型提交问题、最多 3 条知识点和 2 道考题的文字节选。")
+            print("回车仅查本地。深度检索使用联网 AI，仅供复习。")
         else:
             print(NO_CLI)
         launch(url, args)
@@ -656,7 +656,7 @@ def main():
     except KeyboardInterrupt:
         pass
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-        parser.exit(1, f"启动失败，请检查 index.html 与本机端口。{exc}\n")
+        parser.exit(1, f"启动失败，请检查 知识库.html 与本机端口。{exc}\n")
 
 
 if __name__ == "__main__":

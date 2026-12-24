@@ -12,8 +12,8 @@ fi
 cd -P "$(dirname "$launcher")"
 export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
 if ! command -v python3 >/dev/null 2>&1; then
-    printf '%s\n' '启动本机服务需要 Python 3.9 或更新版本。请直接打开 index.html 离线检索。' >&2
-    if [ "$#" -eq 0 ] && [ -x /usr/bin/open ]; then exec /usr/bin/open index.html; fi
+    printf '%s\n' '启动本机服务需要 Python 3.9 或更新版本。请直接打开 知识库.html 离线检索。' >&2
+    if [ "$#" -eq 0 ] && [ -x /usr/bin/open ]; then exec /usr/bin/open 知识库.html; fi
     exit 1
 fi
 if [ "$#" -gt 0 ]; then
@@ -26,6 +26,6 @@ pid=$!
 sleep 1
 if ! kill -0 "$pid" 2>/dev/null && ! wait "$pid"; then
     printf '%s\n' '本机服务启动失败，请检查 Python 版本和知识库文件。已改用本地检索。' >&2
-    exec /usr/bin/open index.html
+    exec /usr/bin/open 知识库.html
 fi
-printf '%s\n' '已启动生物信息学知识库，可以关闭此窗口。桌面端 Codex 仅供复习。'
+printf '%s\n' '已启动生物信息学知识库，可以关闭此窗口。深度检索仅供复习。'
