@@ -1,28 +1,30 @@
 # 生物信息学知识库
 
-> **使用声明**
->
-> 离线检索供考试使用，请先确认考试规则允许查阅电子资料。
->
-> **连接桌面端 Codex 仅供复习，考试期间请勿使用。**
+两个版本共用 **202 条课程知识点、305 道考题和 669 张课件预览**。首次使用建议下载主版本 ZIP，解压即可查阅，无需构建。
 
-一个搜索框查阅 **202 条课程知识点、305 道考题和 669 张课件预览**。输入 `N50`，可以先看定义和计算图，再打开相关真题，对照采分点和课件原页。
+| 版本 | 完整包 · 约 86 MB | 离线单页 · 约 3.3 MB |
+| --- | --- | --- |
+| [主版本 v1.0.0](https://github.com/CarterYin/bioinformatics-kb/releases/tag/main-v1.0.0) | [**下载主版本 ZIP**](https://github.com/CarterYin/bioinformatics-kb/releases/download/main-v1.0.0/bioinformatics-kb-main-v1.0.0.zip) | [下载主版本 HTML](https://github.com/CarterYin/bioinformatics-kb/releases/download/main-v1.0.0/bioinformatics-kb-main-v1.0.0.html) |
+| [个人版 v1.0.0](https://github.com/CarterYin/bioinformatics-kb/releases/tag/personal-v1.0.0) | [**下载个人版 ZIP**](https://github.com/CarterYin/bioinformatics-kb/releases/download/personal-v1.0.0/bioinformatics-kb-personal-v1.0.0.zip) | [下载个人版 HTML](https://github.com/CarterYin/bioinformatics-kb/releases/download/personal-v1.0.0/bioinformatics-kb-personal-v1.0.0.html) |
 
-[下载知识库 ZIP](https://github.com/CarterYin/bioinformatics-kb/archive/refs/heads/main.zip) · [保存网页](https://raw.githubusercontent.com/CarterYin/bioinformatics-kb/main/index.html) · [查看知识点汇总](知识点汇总.md)
+**ZIP** 包含课件预览和本机启动器。**HTML** 下载后用浏览器打开，可搜索知识点和考题、使用计算工具。单页保留课件名称和页码，查看课件原图或使用联网问答需要完整包。
 
-## 快速开始
+> **使用声明**　仅在考试规则允许时查阅离线资料。两版的联网问答均使用 Codex，仅供复习，考试期间请勿使用。
 
-下载 ZIP 并完整解压。**只有一个知识库，启动时自动检测本机的 Codex 和 ChatGPT 登录状态。** 未连接时可以直接搜索、阅读和计算。检测到连接后，同一搜索框旁会出现「问 Codex」，无需切换模式。
+[在线查看知识点汇总](知识点汇总.md) · [所有发布记录](https://github.com/CarterYin/bioinformatics-kb/releases)
 
-| 系统 | 打开知识库 |
-| --- | --- |
-| macOS | 首次双击 `install-mac.command`，以后直接双击桌面上的 **生物信息学知识库.command**。启动后可以关闭终端窗口。也可以双击文件夹内的 `start.command`。 |
-| Windows | 双击 `start.cmd`。 |
-| Linux | 在解压后的文件夹内运行 `python3 serve.py --quick`。 |
+## 解压后打开哪个文件
 
-启动器需要 Python 3.9 或更新版本，无需安装第三方依赖。macOS 上如果下载后没有执行权限，可在知识库目录运行 `/bin/sh install-mac.command`。如果移动了文件夹，请先移走旧快捷方式，再重新运行安装脚本。
+| 版本 | 离线查阅 | 联网复习 |
+| --- | --- | --- |
+| 主版本 | 双击 `index.html` | macOS 双击 `start.command`，Windows 双击 `start.cmd`。可在搜索框下方选择模型，点击「问 Codex」提问。 |
+| 个人版 | 双击 `知识库.html` | macOS 双击 `启动知识库.command`。点击「深度检索」右侧的箭头选择模型，选择后列表自动收起。 |
 
-**只想离线查资料时**，可直接双击同一份 `index.html`，无需 Python、账号或网络。浏览器直接打开文件时不会检测或调用 Codex。只保存网页也能搜索题库、查看配图和使用计算工具。需要课件预览时，请保留同级的 `pages/` 文件夹。
+两版均可在解压目录中运行 `python3 serve.py --quick`（Windows 可用 `py -3 serve.py --quick`）。启动器需要 Python 3.9 或更新版本。只有检测到已登录的兼容 Codex 客户端，页面才会显示提问入口。输入文字和普通回车始终只查本机。
+
+在 macOS 上使用主版本时，可双击 `install-mac.command` 创建桌面快捷方式。若下载的脚本没有执行权限，可在解压目录运行 `/bin/sh install-mac.command`。移动文件夹后，请先移走旧快捷方式，再重新运行安装脚本。
+
+下图和后续操作说明以主版本为例。[查看个人版操作说明](https://github.com/CarterYin/bioinformatics-kb/releases/tag/personal-v1.0.0)
 
 ![输入 N50 后，左侧按资料和题型筛选，中间显示知识点与试题，右侧展示计算图和相关考题](docs/search.png)
 
@@ -75,7 +77,7 @@
 - **浏览器没有自动打开**　在知识库目录运行 `python3 serve.py`（Windows 用 `py -3 serve.py`），复制终端显示的完整地址到浏览器。服务只监听 `127.0.0.1`，请勿分享这个地址。手动启动的服务用 `Ctrl + C` 关闭。
 - **课件图片无法打开**　确认已完整解压，并保留同级的 `pages/` 文件夹。
 
-## 用 Git 获取和更新
+## 用 Git 获取和更新主版本
 
 **完整克隆**适合需要查看课件预览或修改源码的用户。
 
